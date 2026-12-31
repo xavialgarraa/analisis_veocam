@@ -40,7 +40,7 @@ CLASSIFY_MAX_SCORE = 80.0
 GLOBAL_NMS_M       = 2.5
 MAX_DETS_FRAME     = 26
 SEAM_MARGIN_M      = 6.0
-SEAM_FUSION_M      = 2.5
+SEAM_FUSION_M      = 1.5
 TRACK_MAX_DIST_M   = 6.0
 TRACK_WINDOW_S     = 7.0
 TRACK_CLASS_W      = 8.0
@@ -81,9 +81,11 @@ _HUE_BINS            = 12
 CLASSIFY_V3_MAX_SCORE       = 0.38
 CLASSIFY_V3_MARGIN          = 0.04
 CLASSIFY_V3_CONFIDENT_MARGIN = 0.1  # below this → double-check with BGR Pass 2
+CLASSIFY_V4_BGR_MAX         = 45.0  # classifier v4: tope del Pase 2 BGR (v3 usaba 80, demasiado laxo)
+GK_ZONE_M                   = 19.5  # classifier v4: un 'gk_*' solo es válido a ≤19,5 m de una línea de fondo
 
 # ── Área penal (para apply_gk_by_position) ────────────────
-_PA_DEPTH_M = 13.0  # zona de detección GK por posición (área penal = 16.5m)
+_PA_DEPTH_M = 16.5  # área penal completa según reglamento FIFA
 _PA_Y_MIN   = (A_M - 40.32) / 2        # ≈ 10.34
 _PA_Y_MAX   = (A_M + 40.32) / 2        # ≈ 50.66
 
@@ -225,13 +227,18 @@ def color_distance(c1, c2) -> float:
     return float(np.linalg.norm(np.array(c1) - np.array(c2)))
 
 
+def proto_variants(proto: dict) -> list:
+    """Prototipo principal + variantes (misma camiseta con otra luz: sol/sombra). PKLs sin 'variants' -> solo el principal."""
+    return [proto] + list(proto.get('variants') or [])
+
+
 def classify_player(crop: np.ndarray, class_prototypes: dict,
                     grass_hue=None, max_score=None):
     """Clasifica jugador por distancia BGR euclidea."""
     _threshold = max_score if max_score is not None else CLASSIFY_MAX_SCORE
     median_c, mean_c, top3 = get_player_color(crop, grass_hue)
     best_class, best_score = None, float('inf')
-    for cls, proto in class_prototypes.items():
+    for cls, proto in ((c, v) for c, p in class_prototypes.items() for v in proto_variants(p)):
         d_median  = color_distance(median_c, proto['median'])
         d_mean    = color_distance(mean_c,   proto['mean'])
         d_cluster = (
@@ -458,22 +465,29 @@ def classify_player_v3(crop: np.ndarray, proto_dict: dict,
                        grass_hue=None, mask=None,
                        max_score: float = CLASSIFY_V3_MAX_SCORE,
                        min_margin: float = CLASSIFY_V3_MARGIN,
-                       double_check: bool = True):
+                       double_check: bool = True,
+                       strict: bool = False):
     """
     Clasifica con hue signatures v3 (Hellinger distance).
     Returns (cls, score, margin, scores_dict).
 
     double_check=True  → si margen bajo/unknown, hace Pass 2 BGR (Option B).
     double_check=False → devuelve resultado puro hue (usado en generar_prototipos).
+    strict=True (classifier v4) → el Pass 2 BGR solo RESCATA detecciones 'unknown' y solo hacia
+        player_home/player_away con distancia ≤ CLASSIFY_V4_BGR_MAX. Nunca sobreescribe una decisión
+        de hue ni asigna portero/árbitro (en la auditoría, el 100 % de los porteros "por color" de un
+        partido salían del Pass 2 BGR y varios eran jugadores rojos).
     """
     if mask is not None:
         sig = get_hue_signature_masked(crop, mask, grass_hue)
     else:
         sig = get_hue_signature_no_mask(crop, grass_hue)
 
-    scores = {cls: hue_sig_distance(sig, np.asarray(proto['hue_sig']))
-              for cls, proto in proto_dict.items()
-              if 'hue_sig' in proto}
+    # por clase, la variante de luz más cercana (con su propio max_dist)
+    near = {cls: min(((hue_sig_distance(sig, np.asarray(v['hue_sig'])), v.get('max_dist', max_score))
+                      for v in proto_variants(proto)), key=lambda q: q[0])
+            for cls, proto in proto_dict.items() if 'hue_sig' in proto}
+    scores = {cls: q[0] for cls, q in near.items()}
 
     if not scores:
         cls_v1, score_v1 = classify_player(crop, proto_dict, grass_hue)
@@ -486,7 +500,7 @@ def classify_player_v3(crop: np.ndarray, proto_dict: dict,
 
     # Umbral adaptativo por proto (generado en generar_prototipos_v3.py como percentil 90)
     # Si el PKL no tiene max_dist (PKLs antiguos), usa el parámetro global como fallback
-    proto_max_dist = proto_dict[best_cls].get('max_dist', max_score) if best_cls in proto_dict else max_score
+    proto_max_dist = near[best_cls][1]
 
     # Pass 1 result
     p1_uncertain = best_score > proto_max_dist or margin < min_margin
@@ -495,6 +509,26 @@ def classify_player_v3(crop: np.ndarray, proto_dict: dict,
     if p1_uncertain and margin >= 0.10 and best_score <= proto_max_dist * 1.4:
         p1_uncertain = False
     p1_cls = 'unknown' if p1_uncertain else best_cls
+
+    if strict:
+        # v4: el Pase 2 BGR es el que encuentra a los porteros reales (colores poco saturados que el
+        # histograma de tono no separa), así que se conserva, pero con tres límites:
+        #  1) umbral 45 en vez de 80;
+        #  2) no puede cambiar de equipo una decisión de tono que ya era fiable (home<->away);
+        #  3) un 'gk_*' fuera de su zona se revierte después, en el pipeline, con la posición.
+        if double_check and (p1_uncertain or margin < CLASSIFY_V3_CONFIDENT_MARGIN):
+            crop_dc = crop
+            if mask is not None:
+                msk = cv2.resize(mask.astype(np.uint8), (crop.shape[1], crop.shape[0]),
+                                 interpolation=cv2.INTER_NEAREST)
+                crop_dc = crop.copy(); crop_dc[msk == 0] = 0
+            cls_v1, score_v1 = classify_player(crop_dc, proto_dict, grass_hue, max_score=CLASSIFY_V4_BGR_MAX)
+            if cls_v1 != 'unknown':
+                team_flip = (not p1_uncertain and p1_cls in ('player_home', 'player_away')
+                             and cls_v1 in ('player_home', 'player_away') and cls_v1 != p1_cls)
+                if not team_flip:
+                    return cls_v1, score_v1, margin, scores
+        return p1_cls, best_score, margin, scores
 
     # Pass 2: BGR double-check cuando hay incertidumbre (Option B)
     if double_check and (p1_uncertain or margin < CLASSIFY_V3_CONFIDENT_MARGIN):
@@ -598,7 +632,7 @@ def apply_gk_by_position(dets: list,
                 else pos[0] >= field_l - _SA_DEPTH_M)
         return in_y and in_x
 
-    # Promover unknowns + players del mismo equipo que estén en el área chica.
+    # Promover unknowns + players del mismo equipo que estén en el área penal.
     # Solo se permite reclasificar player_home→gk_home y player_away→gk_away,
     # nunca cruzar equipo (evita que player_away sea absorbido como gk_home).
     def _promotable(d, goal_x, target_cls):
@@ -607,15 +641,15 @@ def apply_gk_by_position(dets: list,
             return True
         side = 'left' if goal_x < field_l / 2 else 'right'
         if target_cls == gk_home_cls and cls == 'player_home':
-            return _in_small_area(d, side)
+            return _in_area(d, side)  # área penal completa (era área chica 5.5m)
         if target_cls == gk_away_cls and cls == 'player_away':
-            return _in_small_area(d, side)
+            return _in_area(d, side)  # área penal completa (era área chica 5.5m)
         return False
 
     def _pos_penalty(dist_from_goal: float) -> float:
         """Penalización cuadrática suave: 0 en la portería, crece hacia el centro.
-        Escala: ~0 en área chica, ~40 en borde del área penal, ~115 a 22m."""
-        return (dist_from_goal / _PA_DEPTH_M) ** 2 * 40.0
+        Escala: ~0 en área chica, ~80 en borde del área penal, ~230 a 22m."""
+        return (dist_from_goal / _PA_DEPTH_M) ** 2 * 80.0
 
     def _find_by_color(color_top3_labs, side, goal_x, target_cls):
         # color_top3_labs: list of LAB arrays (one per top3 color)
@@ -1083,9 +1117,10 @@ V3_REID_MAX_DIST_M  = 25.0   # distancia espacial máxima para Re-ID (m)
 
 class _KFTrackV2:
     def __init__(self, gid, pos_m, cls, conf, frame_idx,
-                 color_desc=None, hue_sig=None, fps=30.0, cam='?'):
+                 color_desc=None, hue_sig=None, fps=30.0, cam='?', class_decay=1.0):
         self.gid           = gid
         self.conf          = conf
+        self.class_decay   = class_decay   # <1: los votos de equipo antiguos pierden peso (v4)
         self.last_frame    = frame_idx
         self.created       = frame_idx
         self.hits          = 1
@@ -1126,6 +1161,9 @@ class _KFTrackV2:
         if self.hits >= V3_MIN_HITS_CONFIRM:
             self.is_confirmed = True
         if cls != 'unknown':
+            if self.class_decay < 1.0:
+                for _k in self.class_history:
+                    self.class_history[_k] *= self.class_decay
             self.class_history[cls] += 1
             self.cls = max(self.class_history.items(), key=lambda kv: kv[1])[0]
         def _ema(cur, new):
@@ -1166,7 +1204,9 @@ class StrongKalmanTrackerV3:
                  lost_s=V3_LOST_S,
                  gallery_ttl_s=V3_GALLERY_TTL_S,
                  reid_hue_thresh=V3_REID_HUE_THRESH,
-                 reid_max_dist_m=V3_REID_MAX_DIST_M):
+                 reid_max_dist_m=V3_REID_MAX_DIST_M,
+                 class_decay=1.0):
+        self.class_decay    = class_decay
         self._next_id       = 1
         self._tracked       = {}
         self._lost          = {}
@@ -1266,7 +1306,7 @@ class StrongKalmanTrackerV3:
                         d.get('conf', 1.0), frame_idx,
                         color_desc=e['color_desc'],
                         hue_sig=e['hue_sig'], fps=self.fps,
-                        cam=d.get('cam', '?'))
+                        cam=d.get('cam', '?'), class_decay=self.class_decay)
         # Restaurar firma acumulada y marcar como confirmado de inmediato
         tr.hits         = max(V3_MIN_HITS_CONFIRM, e.get('hits', V3_MIN_HITS_CONFIRM))
         tr.is_confirmed = True
@@ -1349,7 +1389,7 @@ class StrongKalmanTrackerV3:
                                  d.get('conf', 1.0), frame_idx,
                                  color_desc=d.get('color_desc'),
                                  hue_sig=d.get('hue_sig'), fps=self.fps,
-                                 cam=d.get('cam', '?'))
+                                 cam=d.get('cam', '?'), class_decay=self.class_decay)
                 self._tracked[gid] = tr
 
         result = []
@@ -1794,8 +1834,9 @@ def compute_stats(frame_records: list, ball_records: list, fps: float) -> pd.Dat
 #  11b. ESTADÍSTICAS AVANZADAS
 # ═══════════════════════════════════════════════════════════
 
-SPRINT_MS = 5.5    # m/s ≈ 20 km/h
-HSR_MS    = 4.17   # m/s ≈ 15 km/h  (high-speed running)
+SPRINT_MS = 7.0    # m/s ≈ 25 km/h (umbral habitual de sprint)
+HSR_MS    = 5.5    # m/s ≈ 20 km/h  (carrera de alta intensidad)
+SPEED_SMOOTH_S = 1.0   # s de suavizado de la posición antes de derivar: el temblor de la detección inventaba carreras
 _TELEPORT = 8.0    # m  — salto imposible entre frames, descartado
 
 _HOME_CLS = {'player_home', 'gk_home'}
@@ -1816,6 +1857,27 @@ def _home_attacks_high_x(frame_idx: int,
     """
     is_first_half = (halftime_frame is None or frame_idx < halftime_frame)
     return home_attacks_left if is_first_half else not home_attacks_left
+
+
+DEF_LINE_RANK = 3     # línea defensiva = MEDIA de los DEF_LINE_RANK jugadores de campo más retrasados.
+DEF_LINE_MIN_N = 9    # jugadores de campo vistos para que cuente: si falta un zaguero, entra en la media otro más adelantado.
+# Se suaviza con una mediana temporal (DEF_LINE_SMOOTH_OBS observaciones, ≈2,5 s a 10 obs/s) contra el ruido de detección.
+DEF_LINE_SMOOTH_OBS = 25
+# La línea se resume en DOS valores según dónde está el juego (media de los centros de ambos equipos): replegada = juego en
+# campo propio; adelantada = juego en campo rival. Una sola media del partido mezcla las dos y no describe ninguna.
+DEF_LINE_MIN_S = 60   # s mínimos en una situación para publicar el valor
+
+
+def _block_ci(v, frames, fps, block_s=60, B=400):
+    """Semianchura del IC 95 % de la media de v (con NaN), remuestreando bloques de 60 s: los instantes seguidos no son independientes."""
+    b = ((np.asarray(frames) - frames[0]) / (block_s * fps)).astype(int)
+    ok = ~np.isnan(v)
+    s = np.bincount(b[ok], v[ok], b.max() + 1); n = np.bincount(b[ok], minlength=b.max() + 1)
+    s, n = s[n > 0], n[n > 0]
+    if len(n) < 5:
+        return None
+    i = np.random.default_rng(0).integers(0, len(n), (B, len(n)))
+    return round(float(1.96 * (s[i].sum(1) / n[i].sum(1)).std()), 1)
 
 
 def _x_norm(x_m: float, is_home: bool,
@@ -1853,6 +1915,12 @@ def _x_norm_series(x_series: 'pd.Series', frame_series: 'pd.Series',
         return np.where(home_high, field_length - x, x)
 
 
+def frame_step(frames) -> float:
+    """Paso típico (en fotogramas de vídeo) entre filas consecutivas: 3 si se analiza 1 de cada 3."""
+    u = np.unique(np.asarray(frames))
+    return float(np.median(np.diff(u))) if len(u) > 1 else 1.0
+
+
 def compute_physical_stats(frame_records: list, fps: float,
                            field_length: float = 105.0,
                            cfg: dict = None) -> pd.DataFrame:
@@ -1871,6 +1939,7 @@ def compute_physical_stats(frame_records: list, fps: float,
     halftime_frame    = cfg.get('halftime_frame', None)
 
     df    = pd.DataFrame(frame_records).sort_values(['gid', 'frame'])
+    obs_hz = fps / frame_step(df['frame'].values)      # filas por segundo reales
     third = field_length / 3.0
     results = []
 
@@ -1880,18 +1949,17 @@ def compute_physical_stats(frame_records: list, fps: float,
         cls    = _mode[0] if len(_mode) > 0 else 'unknown'
         is_home = cls in _HOME_CLS
 
-        dx = grp['x_m'].diff().fillna(0.0).values
-        dy = grp['y_m'].diff().fillna(0.0).values
-        seg = np.sqrt(dx**2 + dy**2)
-
         frame_diff = grp['frame'].diff().fillna(1.0).values
         frame_dt   = np.maximum(frame_diff / fps, 1.0 / fps)
 
-        # Paso esperado = mediana del frame_diff (= skip_frames del análisis)
-        # Solo pasos de exactamente 1 skip se usan para velocidad (+ margen de 1 frame)
+        # Paso esperado = mediana del frame_diff (= skip_frames del análisis); un hueco mayor corta el tramo
         _diffs = frame_diff[frame_diff > 0]
         expected_step = float(np.median(_diffs)) if len(_diffs) > 0 else 1.0
-        gap_mask = frame_diff > expected_step + 1   # permite skip o skip+1, nada más
+        gap_mask = frame_diff > expected_step + 1
+        tramo = np.cumsum(gap_mask)
+        w = max(1, int(round(obs_hz * SPEED_SMOOTH_S)))
+        xy = grp[['x_m', 'y_m']].groupby(tramo).rolling(w, center=True, min_periods=1).mean().values
+        seg = np.r_[0.0, np.hypot(*np.diff(xy, axis=0).T)]
         seg[gap_mask] = 0.0
 
         # Filtro físico estricto: máximo realista en fútbol profesional ~34 km/h
@@ -1907,52 +1975,25 @@ def compute_physical_stats(frame_records: list, fps: float,
         dist_mid = d[(xn >= third) & (xn < 2 * third)].sum()
         dist_att = d[xn >= 2 * third].sum()
 
-        spd_raw = seg / frame_dt
+        spd = seg / frame_dt
 
-        # Suavizar con media móvil centrada (ventana 5 frames ≈ 0.5s a skip=3/30fps)
-        # Reduce el ruido de posición que hace oscilar la vel. instantánea ±3 m/s
-        w = 5
-        spd = pd.Series(spd_raw).rolling(w, center=True, min_periods=1).mean().values
-
-        # Histéresis: sprint entra a SPRINT_MS, sale solo si baja de SPRINT_OFF_MS
-        SPRINT_OFF_MS = SPRINT_MS - 1.0   # 4.5 m/s
-        raw_above = np.zeros(len(spd), dtype=bool)
-        _in_spr = False
-        for _i, _s in enumerate(spd):
-            if not _in_spr:
-                if _s >= SPRINT_MS:
-                    _in_spr = True
-                    raw_above[_i] = True
-            else:
-                if _s < SPRINT_OFF_MS:
-                    _in_spr = False
-                else:
-                    raw_above[_i] = True
-
-        # Duración mínima: 3 frames consecutivos suavizados (~0.3s) para contar sprint
+        # Sprint: se mantiene por encima de 6 m/s al menos 0,7 s y llega a SPRINT_MS
         is_sprint = np.zeros(len(spd), dtype=bool)
-        _in_spr2, _streak = False, 0
-        for _i, _v in enumerate(raw_above):
-            if _v:
-                _streak += 1
-                if _streak >= 3:
-                    is_sprint[_i] = True
-                    if not _in_spr2 and _streak == 3:
-                        is_sprint[_i - 2] = True
-                        is_sprint[_i - 1] = True
-                    _in_spr2 = True
-            else:
-                _streak = 0
-                _in_spr2 = False
+        above = spd >= SPRINT_MS - 1.0
+        cortes = np.flatnonzero(np.r_[True, (above[1:] != above[:-1]) | gap_mask[1:]])
+        for a_, b_ in zip(cortes, np.r_[cortes[1:], len(spd)]):
+            if above[a_] and b_ - a_ >= round(0.7 * obs_hz) and spd[a_:b_].max() >= SPRINT_MS:
+                is_sprint[a_:b_] = True
 
         is_hsr = (spd >= HSR_MS) & ~is_sprint
 
         sprint_bouts = int(np.diff(is_sprint.astype(int), prepend=0).clip(0).sum())
 
-        peak_idx = int(np.argmax(spd))
-        # Velocidad máxima: percentil 95 de momentos activos (descarta picos de ruido)
-        spd_active = spd[spd > 1.0]
-        max_spd = float(np.percentile(spd_active, 95)) if len(spd_active) >= 5 else float(spd.max())
+        # Velocidad máxima: la mejor media de 1 s seguido (un pico de un instante es ruido)
+        sost = pd.Series(spd).groupby(tramo).rolling(w, min_periods=w).mean().values
+        hay = np.isfinite(sost).any()
+        peak_idx = int(np.nanargmax(sost)) if hay else int(np.argmax(spd))
+        max_spd = float(np.nanmax(sost)) if hay else 0.0
         results.append({
             'gid':                gid,
             'cls':                cls,
@@ -1962,11 +2003,11 @@ def compute_physical_stats(frame_records: list, fps: float,
             'dist_att_m':         round(float(dist_att), 1),
             'sprint_count':       sprint_bouts,
             'sprint_dist_m':      round(float(d[is_sprint].sum()), 1),
-            'sprint_time_s':      round(float(is_sprint.sum() / fps), 1),
+            'sprint_time_s':      round(float(is_sprint.sum() / obs_hz), 1),
             'hsr_dist_m':         round(float(d[is_hsr].sum()), 1),
             'max_speed_ms':       round(max_spd, 2),
             'avg_speed_ms':       round(float(spd[spd > 0.1].mean()) if (spd > 0.1).any() else 0.0, 2),
-            'time_s':             round(float(len(grp) / fps), 1),
+            'time_s':             round(float(len(grp) / obs_hz), 1),
             'sprint_peak_frame':  int(grp['frame'].iloc[peak_idx]),
             'sprint_peak_x':      round(float(grp['x_m'].iloc[peak_idx]), 1),
             'sprint_peak_y':      round(float(grp['y_m'].iloc[peak_idx]), 1),
@@ -1986,7 +2027,7 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
     """
     Métricas tácticas por frame y agregadas.
     Usa cfg (home_attacks_left, halftime_frame) para calcular correctamente:
-      - línea defensiva (siempre el 4.º jugador más cercano a su propia portería)
+      - línea defensiva (media de los 3 más retrasados, sin portero), replegada y adelantada según dónde está el juego
       - territorio (nº jugadores en campo rival según dirección real de ataque)
       - centroide normalizado (0=portería propia, FL=rival)
     """
@@ -2003,8 +2044,11 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
     rows = []
     for fr in frames:
         sub  = df[df['frame'] == fr]
-        home = sub[sub['cls'].isin(_HOME_CLS)]
-        away = sub[sub['cls'].isin(_AWAY_CLS)]
+        # Excluir GK del bloque: línea defensiva, compacidad, centroide y territorio
+        # son métricas del bloque de campo, no del portero (que vive en x≈0 y
+        # sesga la 4.ª posición y el centroide hacia atrás).
+        home = sub[sub['cls'] == 'player_home']
+        away = sub[sub['cls'] == 'player_away']
         row  = {'frame': fr}
 
         home_high = _home_attacks_high_x(int(fr), home_attacks_left, halftime_frame)
@@ -2017,13 +2061,14 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
                 row[f'{prefix}_compact'] = float(
                     np.sqrt(team['x_m'].std(ddof=0)**2 + team['y_m'].std(ddof=0)**2))
 
-                # x relativa al equipo → línea defensiva = 4.º jugador con menor x_norm
+                # x relativa al equipo (0 = portería propia), sin el portero
                 xn = np.array([
                     _x_norm(x, is_home, int(fr), home_attacks_left, halftime_frame, field_length)
                     for x in team['x_m']
                 ])
                 xn_sorted = np.sort(xn)
-                row[f'{prefix}_def_line'] = float(xn_sorted[min(3, n - 1)])
+                # línea defensiva = media de los DEF_LINE_RANK más retrasados (ver nota en la constante).
+                row[f'{prefix}_def_line'] = float(xn_sorted[:DEF_LINE_RANK].mean()) if n >= DEF_LINE_MIN_N else np.nan
                 row[f'{prefix}_width']    = float(team['y_m'].max() - team['y_m'].min())
 
                 # centroide normalizado para gráficas coherentes
@@ -2044,6 +2089,19 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
         rows.append(row)
 
     pf = pd.DataFrame(rows)
+    # mediana temporal de la línea defensiva (robusta a fotogramas con zagueros sin detectar)
+    for _p in ('home', 'away'):
+        _c = f'{_p}_def_line'
+        if _c in pf.columns:
+            pf[_c] = pf[_c].rolling(DEF_LINE_SMOOTH_OBS, center=True, min_periods=5).median()
+    # ¿dónde está el juego? punto medio entre los centros de los dos equipos, suavizado igual que la línea
+    if {'home_cx_norm', 'away_cx_norm'} <= set(pf.columns):
+        _pl = ((pf['home_cx_norm'] + field_length - pf['away_cx_norm']) / 2).rolling(
+            DEF_LINE_SMOOTH_OBS, center=True, min_periods=5).median()                 # 0 = portería del local
+        for _p, _own in (('home', _pl < field_length / 2), ('away', _pl >= field_length / 2)):
+            pf[f'{_p}_play_own'] = _own.astype(float).where(_pl.notna())
+            pf[f'{_p}_def_line_low'] = pf[f'{_p}_def_line'].where(_own & _pl.notna())
+            pf[f'{_p}_def_line_high'] = pf[f'{_p}_def_line'].where(~_own & _pl.notna())
 
     # Pressing distance (avg de los 3 más cercanos al balón)
     if ball_records:
@@ -2070,13 +2128,15 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
         crossings = np.where(np.diff((cx > field_length / 2).astype(int)) != 0)[0]
         if len(crossings) < 2:
             return None
-        return round(float(np.mean(np.diff(crossings)) / fps), 1)
+        return round(float(np.mean(np.diff(crossings)) * frame_step(frames) / fps), 1)
 
     home_trans_s = _transition_s(pf.get('home_cx_norm', pd.Series(dtype=float)))
     away_trans_s = _transition_s(pf.get('away_cx_norm', pd.Series(dtype=float)))
 
+    # los instantes empatados se reparten a medias (antes contaban siempre para el visitante)
     territory_home_pct = float(
-        (pf['home_in_att_half'] > pf['away_in_att_half']).mean() * 100
+        ((pf['home_in_att_half'] > pf['away_in_att_half']).mean()
+         + 0.5 * (pf['home_in_att_half'] == pf['away_in_att_half']).mean()) * 100
     ) if 'home_in_att_half' in pf.columns else 50.0
 
     # Asimetría lateral: avg_y relativo al centro del campo (>0 = lado derecho)
@@ -2140,6 +2200,16 @@ def compute_tactical_stats(frame_records: list, ball_records: list,
         'home_def_stability':   home_def_stability,
         'away_def_stability':   away_def_stability,
     }
+    _obs_s = fps / max(frame_step(frames), 1)
+    for _p in ('home', 'away'):
+        if f'{_p}_play_own' not in pf.columns:
+            continue
+        summary[f'{_p}_play_own_pct'] = round(float(pf[f'{_p}_play_own'].mean() * 100), 1)
+        for _k in ('low', 'high'):
+            _v = pf[f'{_p}_def_line_{_k}'].values.astype(float)
+            _enough = np.count_nonzero(~np.isnan(_v)) >= DEF_LINE_MIN_S * _obs_s
+            summary[f'{_p}_def_line_{_k}'] = round(float(np.nanmean(_v)), 1) if _enough else None
+            summary[f'{_p}_def_line_{_k}_ci'] = _block_ci(_v, np.asarray(frames), fps) if _enough else None
     if 'pressing_dist' in pf.columns:
         summary['avg_pressing_dist'] = round(float(pf['pressing_dist'].dropna().mean()), 1)
 
@@ -2507,21 +2577,28 @@ def extract_formation_density(df: 'pd.DataFrame',
                                speed_max: float = 4.0,
                                bins: tuple = (60, 37),
                                sigma: float = 2.5,
-                               suppress_radius_m: float = 8.0) -> tuple:
+                               suppress_radius_m: float = 6.0,
+                               min_gid_frames: int = 5,
+                               method: str = 'lines',
+                               grid_nx: int = 4,
+                               grid_ny: int = 4,
+                               min_line_sep_m: float = 12.0,
+                               min_y_sep_m: float = 7.0) -> tuple:
     """
-    Extrae la formación mediante mapa de densidad 2D (heatmap peaks).
+    Extrae la formación a partir del mapa de densidad 2D.
 
-    En lugar de trabajar por GID, usa TODAS las posiciones de jugadores del
-    equipo para construir un histograma 2D, lo suaviza con un filtro gaussiano
-    y encuentra los n_outfield picos de densidad mediante supresión de máximos
-    iterativa. Completamente robusto ante fragmentación de IDs.
+    Métodos:
+      - 'lines' (por defecto): detecta 3-4 líneas tácticas por picos en la densidad
+                marginal de x, reparte n_outfield jugadores por masa de cada línea
+                (mínimo 2 por línea) y los ancla a la x exacta de su línea. La y se
+                obtiene de los picos del slab y se separa al menos min_y_sep_m.
+                Produce alineaciones limpias con jugadores en horizontales claras.
+      - 'grid'  : divide el campo en grid_nx × grid_ny celdas y toma el top
+                  n_outfield por pico local. Da garantías espaciales pero rompe la
+                  estructura por líneas.
+      - 'peaks' : supresión iterativa de máximos en todo el campo.
 
-    Args:
-        speed_max       : filtrar frames con velocidad > speed_max (m/s),
-                          elimina transiciones rápidas que distorsionan el mapa.
-        bins            : resolución del histograma (x_bins, y_bins).
-        sigma           : radio de suavizado gaussiano (en bins).
-        suppress_radius_m: radio de supresión alrededor de cada pico encontrado.
+    Usa medianas por GID para evitar el sesgo de tracks largos (centrales).
     """
     if team == 'home':
         player_cls, is_home = ['player_home'], True
@@ -2532,23 +2609,41 @@ def extract_formation_density(df: 'pd.DataFrame',
     if sub.empty:
         return '?', pd.DataFrame()
 
-    # Filtrar por velocidad para quedarse con momentos posicionales
-    if 'speed_ms' in sub.columns and speed_max > 0:
-        sub = sub[sub['speed_ms'] <= speed_max]
-
-    if len(sub) < 500:
+    if len(sub) < 200:
         return '?', pd.DataFrame()
 
-    # Normalizar x al sistema de referencia del equipo (metros, 0=portería propia)
+    # Normalizar x al sistema de referencia del equipo (ANTES del filtro de velocidad,
+    # para que los GIDs de banda con posiciones ruidosas no pierdan su señal)
     xn = _x_norm_series(sub['x_m'], sub['frame'],
                         is_home, home_attacks_left, halftime_frame, field_length)
     sub = sub.copy()
     sub['xn'] = xn
 
+    # Medianas por GID (umbral bajo para capturar tracks cortos de banda)
+    # No se aplica filtro de velocidad aquí: la mediana es robusta a outliers
+    gid_meds = (sub.groupby('gid')
+                   .agg(xn=('xn', 'median'), y=('y_m', 'median'),
+                        n=('frame', 'nunique'))
+                   .reset_index())
+    gid_meds = gid_meds[gid_meds['n'] >= min_gid_frames]
+
+    # Fallback: frames individuales con filtro de velocidad si hay pocos GIDs
+    if len(gid_meds) >= n_outfield:
+        hist_x = gid_meds['xn'].clip(0, field_length).values
+        hist_y = gid_meds['y'].clip(0, field_width).values
+    else:
+        if 'speed_ms' in sub.columns and speed_max > 0:
+            sub_spd = sub[sub['speed_ms'] <= speed_max]
+        else:
+            sub_spd = sub
+        if len(sub_spd) < 500:
+            return '?', pd.DataFrame()
+        hist_x = sub_spd['xn'].clip(0, field_length).values
+        hist_y = sub_spd['y_m'].clip(0, field_width).values
+
     # Histograma 2D (x_norm_m vs y_m)
     H, xedges, yedges = np.histogram2d(
-        sub['xn'].clip(0, field_length),
-        sub['y_m'].clip(0, field_width),
+        hist_x, hist_y,
         bins=bins,
         range=[[0, field_length], [0, field_width]],
     )
@@ -2559,44 +2654,166 @@ def extract_formation_density(df: 'pd.DataFrame',
     xc = (xedges[:-1] + xedges[1:]) / 2
     yc = (yedges[:-1] + yedges[1:]) / 2
 
-    # Supresión iterativa de máximos
-    r_x = max(1, int(suppress_radius_m / (field_length / bins[0])))
-    r_y = max(1, int(suppress_radius_m / (field_width  / bins[1])))
+    centers       = None
+    line_labels   = None  # si != None, evita re-detectar líneas por gaps
 
-    H_work  = H_smooth.copy()
-    centers = []
-    for _ in range(n_outfield):
-        idx = np.unravel_index(np.argmax(H_work), H_work.shape)
-        centers.append([xc[idx[0]], yc[idx[1]]])
-        x0 = max(0, idx[0] - r_x);  x1 = min(bins[0], idx[0] + r_x + 1)
-        y0 = max(0, idx[1] - r_y);  y1 = min(bins[1], idx[1] + r_y + 1)
-        H_work[x0:x1, y0:y1] = 0.0
+    if method == 'lines':
+        # ── 1. Perfil 1D en x (suma sobre y) y picos de línea con separación mínima
+        px = gaussian_filter(H_smooth.sum(axis=1), sigma=2.0)
+        sep_bins_x = max(1, int(min_line_sep_m / (field_length / bins[0])))
 
-    centers = np.array(centers)   # (n_outfield, 2) en metros
+        line_x_bins, px_work = [], px.copy()
+        for _ in range(4):  # máx 4 líneas (defensa, doble pivote, mediapunta, ataque)
+            ix = int(np.argmax(px_work))
+            if px_work[ix] <= 0:
+                break
+            line_x_bins.append(ix)
+            lo, hi = max(0, ix - sep_bins_x), min(bins[0], ix + sep_bins_x + 1)
+            px_work[lo:hi] = 0.0
 
-    # Detectar líneas por los 2 mayores huecos en x (metros)
-    x_sorted = np.sort(centers[:, 0])
-    gaps     = x_sorted[1:] - x_sorted[:-1]
-    sep_pos  = np.sort(np.argsort(gaps)[-2:])
+        if len(line_x_bins) < 3:
+            # No hay estructura clara → caer a grid
+            method = 'grid'
+        else:
+            line_x_bins.sort()
+            n_lines = len(line_x_bins)
 
-    lines, prev = [], 0
-    for s in sep_pos:
-        lines.append(int(s - prev + 1))
-        prev = s + 1
-    lines.append(int(n_outfield - prev))
+            # ── 2. Masa por línea (slab ±5 m alrededor del pico)
+            slab_bins = max(1, int(5.0 / (field_length / bins[0])))
+            line_mass = np.array([
+                float(px[max(0, ix - slab_bins):min(bins[0], ix + slab_bins + 1)].sum())
+                for ix in line_x_bins
+            ])
+
+            # ── 3. Reparto de n_outfield: base 2 por línea, resto por masa
+            alloc = np.full(n_lines, 2, dtype=int)
+            remaining = n_outfield - alloc.sum()
+            if remaining < 0:
+                # demasiadas líneas → quitar de las menos densas hasta llegar a min 1
+                for i in np.argsort(line_mass):
+                    if remaining >= 0: break
+                    if alloc[i] > 1:
+                        alloc[i] -= 1; remaining += 1
+            elif remaining > 0:
+                w = line_mass / line_mass.sum()
+                extra = np.floor(w * remaining).astype(int)
+                deficit = remaining - int(extra.sum())
+                if deficit > 0:
+                    frac = (w * remaining) - extra
+                    for i in np.argsort(-frac)[:deficit]:
+                        extra[i] += 1
+                alloc = alloc + extra
+
+            # ── 4. Para cada línea: anclar x del pico, repartir y con sep. mínima
+            sep_bins_y = max(1, int(min_y_sep_m / (field_width / bins[1])))
+            centers_list, label_list = [], []
+
+            for li, (ix, n_in) in enumerate(zip(line_x_bins, alloc)):
+                if n_in <= 0: continue
+                x_line = float(xc[ix])
+                lo, hi = max(0, ix - slab_bins), min(bins[0], ix + slab_bins + 1)
+                py = gaussian_filter(H_smooth[lo:hi, :].sum(axis=0), sigma=1.5)
+
+                # Picos de y dentro del slab con supresión radial
+                py_work, y_picks = py.copy(), []
+                for _ in range(n_in):
+                    iy = int(np.argmax(py_work))
+                    if py_work[iy] <= 0: break
+                    y_picks.append(float(yc[iy]))
+                    ylo, yhi = max(0, iy - sep_bins_y), min(bins[1], iy + sep_bins_y + 1)
+                    py_work[ylo:yhi] = 0.0
+
+                # Relleno con posiciones equiespaciadas si faltan picos
+                if len(y_picks) < n_in:
+                    margin = field_width * 0.08
+                    evenly = np.linspace(margin, field_width - margin, n_in + 2)[1:-1]
+                    for cand in evenly:
+                        if len(y_picks) >= n_in: break
+                        if all(abs(cand - e) >= min_y_sep_m * 0.7 for e in y_picks):
+                            y_picks.append(float(cand))
+                    while len(y_picks) < n_in:
+                        y_picks.append(field_width / 2)
+
+                for y in sorted(y_picks[:n_in]):
+                    centers_list.append([x_line, y])
+                    label_list.append(li)
+
+            if len(centers_list) >= n_outfield:
+                centers     = np.array(centers_list[:n_outfield])
+                line_labels = np.array(label_list[:n_outfield], dtype=int)
+            else:
+                method = 'grid'
+
+    if method == 'grid':
+        # Detección por cuadrícula: 1 pico local por celda; top n_outfield por densidad.
+        cell_bx = max(1, bins[0] // grid_nx)
+        cell_by = max(1, bins[1] // grid_ny)
+
+        cells = []  # (densidad, x_m, y_m)
+        for gx in range(grid_nx):
+            x0 = gx * cell_bx
+            x1 = bins[0] if gx == grid_nx - 1 else (gx + 1) * cell_bx
+            for gy in range(grid_ny):
+                y0 = gy * cell_by
+                y1 = bins[1] if gy == grid_ny - 1 else (gy + 1) * cell_by
+                cell = H_smooth[x0:x1, y0:y1]
+                if cell.size == 0 or cell.max() <= 0:
+                    continue
+                loc = np.unravel_index(np.argmax(cell), cell.shape)
+                cells.append((
+                    float(cell[loc]),
+                    float(xc[x0 + loc[0]]),
+                    float(yc[y0 + loc[1]]),
+                ))
+
+        if len(cells) < n_outfield:
+            return '?', pd.DataFrame()
+        cells.sort(key=lambda c: c[0], reverse=True)
+        centers = np.array([[x, y] for _, x, y in cells[:n_outfield]])
+    elif method == 'peaks':
+        # Supresión iterativa de máximos
+        r_x = max(1, int(suppress_radius_m / (field_length / bins[0])))
+        r_y = max(1, int(suppress_radius_m / (field_width  / bins[1])))
+        H_work  = H_smooth.copy()
+        centers_list = []
+        for _ in range(n_outfield):
+            idx = np.unravel_index(np.argmax(H_work), H_work.shape)
+            centers_list.append([xc[idx[0]], yc[idx[1]]])
+            x0 = max(0, idx[0] - r_x);  x1 = min(bins[0], idx[0] + r_x + 1)
+            y0 = max(0, idx[1] - r_y);  y1 = min(bins[1], idx[1] + r_y + 1)
+            H_work[x0:x1, y0:y1] = 0.0
+        centers = np.array(centers_list)
+
+    if centers is None or len(centers) < n_outfield:
+        return '?', pd.DataFrame()
+
+    # Si el método ya asignó líneas (lines), respetar; si no, detectar por gaps en x.
+    if line_labels is None:
+        x_sorted = np.sort(centers[:, 0])
+        gaps     = x_sorted[1:] - x_sorted[:-1]
+        sep_pos  = np.sort(np.argsort(gaps)[-2:])
+
+        lines, prev = [], 0
+        for s in sep_pos:
+            lines.append(int(s - prev + 1))
+            prev = s + 1
+        lines.append(int(n_outfield - prev))
+
+        x_order     = np.argsort(centers[:, 0])
+        line_labels = np.empty(n_outfield, dtype=int)
+        li, cnt = 0, 0
+        for rank in range(n_outfield):
+            slot = x_order[rank]
+            line_labels[slot] = li
+            cnt += 1
+            if li < len(lines) - 1 and cnt >= lines[li]:
+                li += 1; cnt = 0
+    else:
+        # Contar jugadores por línea (orden creciente de x) → tupla para snap
+        n_lines_eff = int(line_labels.max()) + 1
+        lines = [int((line_labels == li).sum()) for li in range(n_lines_eff)]
 
     formation = _snap_formation_from_tuple(tuple(lines))
-
-    # Asignar etiqueta de línea y rol a cada centro
-    x_order     = np.argsort(centers[:, 0])
-    line_labels = np.empty(n_outfield, dtype=int)
-    li, cnt = 0, 0
-    for rank in range(n_outfield):
-        slot = x_order[rank]
-        line_labels[slot] = li
-        cnt += 1
-        if li < len(lines) - 1 and cnt >= lines[li]:
-            li += 1; cnt = 0
 
     role_map   = {0: 'DEF', 1: 'MED', 2: 'DEL', 3: 'DEL'}
     centers_df = pd.DataFrame({
@@ -2604,7 +2821,7 @@ def extract_formation_density(df: 'pd.DataFrame',
         'y_m':    centers[:, 1],
         'line':   line_labels,
         'role':   [role_map.get(int(l), 'MED') for l in line_labels],
-    }).sort_values('x_norm').reset_index(drop=True)
+    }).sort_values(['line', 'y_m']).reset_index(drop=True)
 
     return formation, centers_df
 
@@ -2672,6 +2889,12 @@ def build_ai_prompt(physical_df: pd.DataFrame,
         time_str = f"{dur_min:.0f} min analizados (sin detección de descanso — tiempo indeterminado)"
         halves_tag = "tiempo indeterminado"
 
+    if cfg.get('play_minutes'):                       # minutos de juego reales de cada parte (sin previa ni descanso)
+        m1, m2 = cfg['play_minutes']
+        time_str   = f"AMBOS TIEMPOS — 1T: {m1:.0f} min + 2T: {m2:.0f} min (total: {m1+m2:.0f} min)"
+        halves_tag = "ambos tiempos"
+    show_poss = cfg.get('show_possession', True)
+
     # Solo jugadores de campo (sin GK) para las métricas físicas por jugador (/10)
     hp_df = physical_df[physical_df['cls'] == 'player_home'] if len(physical_df) else pd.DataFrame()
     ap_df = physical_df[physical_df['cls'] == 'player_away'] if len(physical_df) else pd.DataFrame()
@@ -2693,11 +2916,37 @@ def build_ai_prompt(physical_df: pd.DataFrame,
     ]
 
     # ── 2. Formación estimada ─────────────────────────────────
+    def _lineup_lines(team_key):
+        if not lineup_data:
+            return []
+        td = lineup_data.get(team_key, {})
+        players = td.get('players', [])
+        lu_lines = td.get('lines', [])
+        gks = [p for p in players if p.get('role') == 'GK']
+        role_names = {0: 'DEF', 1: 'MED', 2: 'DEL', 3: 'DEL'}
+        out = []
+        if gks:
+            out.append(f"    GK : #{gks[0]['gid']}")
+        for li, ln in enumerate(lu_lines):
+            role = role_names.get(li, 'MED')
+            ids  = '  ·  '.join(f"#{p['gid']}" for p in sorted(ln, key=lambda p: p['avg_y']))
+            out.append(f"    {role}: {ids}")
+        return out
+
+    h_lu_lines = _lineup_lines('home')
+    a_lu_lines = _lineup_lines('away')
+
     lines += [
         "── FORMACIÓN ESTIMADA (mapa de densidad posicional, precisión ~70%) ──",
         f"  {home_team}: {h_form}",
+    ]
+    lines += h_lu_lines
+    lines += [
         f"  {away_team}: {a_form}",
-        "  IMPORTANTE: la forma global del sistema es fiable; los roles individuales NO lo son",
+    ]
+    lines += a_lu_lines
+    lines += [
+        "  NOTA: la forma global del sistema es fiable; los roles individuales NO lo son",
         "  (el tracking fragmentado impide asignar jugadores concretos a posiciones).",
         "",
     ]
@@ -2708,8 +2957,12 @@ def build_ai_prompt(physical_df: pd.DataFrame,
             v = tactical.get(key, '?')
             return f"{v}" if v != '?' else '?'
 
-        h_def   = tactical.get('home_avg_def_line', None)
-        a_def   = tactical.get('away_avg_def_line', None)
+        h_def   = tactical.get('home_def_line_low', None)          # replegada: juego en campo propio
+        a_def   = tactical.get('away_def_line_low', None)
+        h_defh  = tactical.get('home_def_line_high', None)
+        a_defh  = tactical.get('away_def_line_high', None)
+        h_own   = tactical.get('home_play_own_pct', '?')
+        a_own   = tactical.get('away_play_own_pct', '?')
         h_comp  = tactical.get('home_avg_compact', '?')
         a_comp  = tactical.get('away_avg_compact', '?')
         h_wid   = tactical.get('home_avg_width', '?')
@@ -2724,8 +2977,8 @@ def build_ai_prompt(physical_df: pd.DataFrame,
         a_pres  = tactical.get('away_avg_pressure', '?')
         h_terr  = tactical.get('territory_home_pct', '?')
         a_terr  = tactical.get('territory_away_pct', '?')
-        h_poss  = tactical.get('possession_home_pct', '?')
-        a_poss  = tactical.get('possession_away_pct', '?')
+        h_poss  = tactical.get('possession_home_pct', '?') if show_poss else '?'
+        a_poss  = tactical.get('possession_away_pct', '?') if show_poss else '?'
         h_bias  = tactical.get('home_avg_y_bias', 0)
         a_bias  = tactical.get('away_avg_y_bias', 0)
         h_trans = tactical.get('home_transition_s', '?')
@@ -2743,19 +2996,20 @@ def build_ai_prompt(physical_df: pd.DataFrame,
         def_diff_note = ""
         try:
             diff = float(h_def) - float(a_def)
-            if diff > 3:
+            _tol = max(3.0, float(np.hypot(tactical.get('home_def_line_low_ci') or 0, tactical.get('away_def_line_low_ci') or 0)))
+            if diff > _tol:
                 def_diff_note = f"  → {home_team} defiende {diff:.1f}m MÁS ALTO (más audaz)"
-            elif diff < -3:
+            elif diff < -_tol:
                 def_diff_note = f"  → {away_team} defiende {abs(diff):.1f}m MÁS ALTO (más audaz)"
             else:
-                def_diff_note = f"  → líneas defensivas similares (Δ={abs(diff):.1f}m)"
+                def_diff_note = f"  → altura replegada similar (Δ={abs(diff):.1f}m, dentro del margen): NO decir que uno defiende más alto"
         except Exception:
             pass
 
         def _box_str(v):
             try:
                 f_ = float(v)
-                if f_ > 0.8:  return f"{v} jug/frame  amenaza constante"
+                if f_ > 0.8:  return f"{v} jug/frame  ★ amenaza constante"
                 if f_ > 0.4:  return f"{v} jug/frame  presencia moderada"
                 return f"{v} jug/frame  poca presencia en área"
             except: return str(v)
@@ -2763,7 +3017,8 @@ def build_ai_prompt(physical_df: pd.DataFrame,
         def _stab_str(v):
             try:
                 f_ = float(v)
-                if f_ < 3:  return f"{v}m  bloque muy organizado"
+                if not show_poss: return f"{v}m"
+                if f_ < 3:  return f"{v}m  ★ bloque muy organizado"
                 if f_ < 6:  return f"{v}m  organización aceptable"
                 return f"{v}m  línea inestable / desorganizada"
             except: return str(v)
@@ -2779,7 +3034,7 @@ def build_ai_prompt(physical_df: pd.DataFrame,
         def _trans_str(v):
             try:
                 f_ = float(v)
-                if f_ < 8:   return f"{v}s  transición rápida"
+                if f_ < 8:   return f"{v}s  ★ transición rápida"
                 if f_ < 15:  return f"{v}s  transición moderada"
                 return f"{v}s  transición lenta / reactiva"
             except: return str(v)
@@ -2791,11 +3046,12 @@ def build_ai_prompt(physical_df: pd.DataFrame,
             f"  {'─'*28}  {'─'*col_w}  {'─'*col_w}",
             f"  {'Posesión estimada':<28}  {str(h_poss)+'%':<{col_w}}  {a_poss}%",
             f"  {'Control territorial':<28}  {str(h_terr)+'%':<{col_w}}  {a_terr}%",
-            f"  {'Línea defensiva':<28}  {str(h_def)+'m desde portería':<{col_w}}  {a_def}m desde portería",
+            f"  {'Juego en su campo (% t.)':<28}  {str(h_own)+'%':<{col_w}}  {a_own}%",
+            f"  {'Defensa replegada':<28}  {str(h_def)+'m (juego en su campo)':<{col_w}}  {a_def}m (juego en su campo)",
             f"  {'':28}  {def_diff_note}",
+            f"  {'Defensa adelantada':<28}  {str(h_defh)+'m (juego en campo rival)':<{col_w}}  {a_defh}m (juego en campo rival)",
             f"  {'Compacidad (long.)':<28}  {str(h_comp)+'m':<{col_w}}  {a_comp}m",
             f"  {'Anchura lateral':<28}  {str(h_wid)+'m':<{col_w}}  {a_wid}m",
-            f"  {'Press alto (% frames)':<28}  {str(h_hp)+'%':<{col_w}}  {a_hp}%",
             f"  {'Jugadores campo rival':<28}  {str(h_pres)+'/frame':<{col_w}}  {a_pres}/frame",
             f"  {'Ocupación área rival':<28}  {_box_str(h_box):<{col_w}}  {_box_str(a_box)}",
             f"  {'Estabilidad def. (σ)':<28}  {_stab_str(h_stab):<{col_w}}  {_stab_str(a_stab)}",
@@ -2808,10 +3064,42 @@ def build_ai_prompt(physical_df: pd.DataFrame,
 
     # ── 4. Mapa zonal (3 franjas × 3 tercios) ────────────────
     if zone_stats:
+        # home_attacks_left=True significa que el local ataca hacia x ALTO en la 1.ª parte (ver _home_attacks_high_x).
+        _home_al = bool(cfg.get('home_attacks_left', True))
+        if cfg.get('zones_normalized'):               # 2.ª parte ya girada: todo en la orientación de la 1.ª
+            _home_atk_high = _home_al
+        elif 'solo 1T' in halves_tag or 'principalmente 1T' in halves_tag:
+            _home_atk_high = _home_al
+        elif 'solo 2T' in halves_tag or 'principalmente 2T' in halves_tag:
+            _home_atk_high = not _home_al
+        else:
+            _home_atk_high = None  # both halves: ambiguous
+
+        if _home_atk_high is True:
+            # col 0-1 = home's own half (DEF), col 3-4 = home's attacking half (ATK)
+            tercio_cols = [([0, 1], f'DEF home / ATK {away_team}'),
+                           ([2],    'MEDIO'),
+                           ([3, 4], f'ATK home / DEF {away_team}')]
+            orient_note = f"(col 0-1 = defensa {home_team} · col 3-4 = ataque {home_team})"
+        elif _home_atk_high is False:
+            # col 0-1 = home's attacking half, col 3-4 = home's own half
+            tercio_cols = [([0, 1], f'ATK home / DEF {away_team}'),
+                           ([2],    'MEDIO'),
+                           ([3, 4], f'DEF home / ATK {away_team}')]
+            orient_note = f"(col 0-1 = ataque {home_team} · col 3-4 = defensa {home_team})"
+        else:
+            tercio_cols = [([0, 1], 'ZONA x baja (c0-1)'),
+                           ([2],    'ZONA central (c2)'),
+                           ([3, 4], 'ZONA x alta (c3-4)')]
+            orient_note = "(ambos tiempos — etiquetas en coordenadas absolutas del campo)"
+
         lines.append("── CONTROL TERRITORIAL POR ZONA (densidad = % tiempo con jugadores en zona) ──")
-        lines.append(f"  {'':14}  {'TERCIO DEF (propio)':22}  {'TERCIO MEDIO':22}  {'TERCIO ATK (rival)':22}")
+        lines.append(f"  Orientación: {orient_note}")
+        col_lbl = [lbl for _, lbl in tercio_cols]
+        lines.append(f"  {'':14}  {col_lbl[0]:<28}  {col_lbl[1]:<28}  {col_lbl[2]:<28}")
         flank_labels = ['Flanco der. ', 'Centro     ', 'Flanco izq. ']
-        tercio_cols  = [([0, 1], 'DEF'), ([2], 'MED'), ([3, 4], 'ATK')]
+        if cfg.get('zones_normalized') and _home_atk_high:   # y=0 es la banda lejana: atacando hacia x alto queda a la izquierda
+            flank_labels = flank_labels[::-1]
         h_totals, a_totals = [0.0]*3, [0.0]*3
         for r in range(3):
             parts = []
@@ -2820,9 +3108,9 @@ def build_ai_prompt(physical_df: pd.DataFrame,
                 a = sum(zone_stats.get(f'r{r}c{c}', {}).get('away_density', 0.0) for c in cols)
                 h_totals[ti] += h
                 a_totals[ti] += a
-                dom = 'H' if h >= a else 'V'
+                dom = home_team[:3] if h >= a else away_team[:3]
                 parts.append(f"H={h:.1f}%/V={a:.1f}% [{dom}]")
-            lines.append(f"  {flank_labels[r]}  {'  |  '.join(f'{p:<22}' for p in parts)}")
+            lines.append(f"  {flank_labels[r]}  {'  |  '.join(f'{p:<28}' for p in parts)}")
         lines.append("")
         lines.append("  Totales por tercio:")
         for ti, (_, label) in enumerate(tercio_cols):
@@ -2834,8 +3122,8 @@ def build_ai_prompt(physical_df: pd.DataFrame,
     if len(hp_df) or len(ap_df):
         n_h = len(hp_df)
         n_a = len(ap_df)
-        frag_h = "FRAGMENTADO" if n_h > 25 else "OK"
-        frag_a = "FRAGMENTADO" if n_a > 25 else "OK"
+        frag_h = "⚠ FRAGMENTADO" if n_h > 25 else "OK"
+        frag_a = "⚠ FRAGMENTADO" if n_a > 25 else "OK"
         lines += [
             "── FÍSICO — solo orientativo (promedios por TRACK, NO por jugador completo) ──",
             f"  Tracks detectados: {home_team}={n_h} ({frag_h})  |  {away_team}={n_a} ({frag_a})",
@@ -2868,7 +3156,12 @@ def build_ai_prompt(physical_df: pd.DataFrame,
            else "Ten en cuenta que el análisis puede no reflejar el partido completo.")
     )
 
-    return f"""Eres un analista táctico de fútbol con experiencia en fútbol amateur y semiprofesional. \
+    if not show_poss:
+        halves_note += (" La posesión NO es fiable en este partido (balón detectado en pocos fotogramas): no la cites ni la "
+                        "estimes, y trata como orientativas las métricas que dependen del balón (pressing global). La σ defensiva mide cuánto "
+                        "sube y baja el bloque durante el partido, no si está desorganizado. No cites sprints.")
+
+    prompt = f"""Eres un analista táctico de fútbol con experiencia en fútbol amateur y semiprofesional. \
 Los datos provienen de un sistema de seguimiento automático por visión artificial (cámara VEO panorámica). \
 Tu análisis va directamente al entrenador — debe ser concreto, técnico y accionable.
 
@@ -2880,8 +3173,8 @@ GUÍA DE FIABILIDAD — LEE ANTES DE ANALIZAR
 {halves_note}
 
 ✅ ALTA FIABILIDAD — úsalos con confianza total:
-   • Línea defensiva, compacidad, anchura, asimetría lateral
-   • Press alto %, estabilidad defensiva (σ), ocupación área rival
+   • Defensa replegada y adelantada, % de juego en campo propio, compacidad, anchura, asimetría lateral
+   • Estabilidad defensiva (σ), ocupación área rival
    • Control territorial, posesión estimada
    • Mapa zonal 3×3 — es el dato posicional más rico del sistema
    • Transición del centroide, pressing global (distancia al balón)
@@ -2900,12 +3193,11 @@ GUÍA DE FIABILIDAD — LEE ANTES DE ANALIZAR
 ════════════════════════════════════════════════════════════════
 BENCHMARKS — fútbol amateur/semipro
 ════════════════════════════════════════════════════════════════
-Línea defensiva (m desde portería propia):
-  <25m replegado | 25-38m bloque medio-bajo | 38-50m medio-alto | >50m muy adelantado
+Defensa replegada (m desde portería propia, media de los 3 más retrasados con el juego en su campo):
+  lo habitual es 18-25 m; margen ±1-3 m: no interpretar diferencias menores. Lo que más distingue a los equipos es el
+  % de tiempo con el juego en su campo.
 Compacidad longitudinal:
   <18m muy compacto | 18-28m normal | >28m líneas separadas / disperso
-Press alto %:
-  <15% bloque bajo | 15-30% pressing selectivo | >30% pressing alto sostenido
 Estabilidad def. σ:
   <3m muy organizado | 3-6m aceptable | >6m línea sin referencia / inestable
 Ocupación área rival (jug/frame):
@@ -2920,72 +3212,134 @@ HSR/jugador estimado:
 ════════════════════════════════════════════════════════════════
 INSTRUCCIONES DE ANÁLISIS
 ════════════════════════════════════════════════════════════════
-1. Cita SIEMPRE el valor numérico exacto + interpretación táctica. Sin números no es análisis.
-2. COMPARA los dos equipos en cada punto — el valor relativo es más importante que el absoluto.
-3. El mapa zonal 3×3 muestra qué pasillos (flanco izq/centro/flanco der) × tercios (def/med/atk) \
-   controla cada equipo. Es la base para prescribir cómo atacar y cómo presionar al rival.
-4. CRUZA métricas: línea alta + σ alto = espacio a la espalda. Press alto % + poco box_occ = \
-   presiona sin profundidad. Sesgo lateral + zona flanco dominada = sobrecargan ese pasillo.
-5. PRESSING AL RIVAL: prescribe triggers concretos — cuándo presionar (en qué zona del campo \
-   pierde el rival el balón según el mapa zonal), en qué momento del partido, con qué sistema \
-   (bloque alto, medio, bajo, pressing en salida de balón, pressing tras pérdida).
-6. ENTRADA AL PARTIDO: indica cómo atacar al rival desde el inicio según sus debilidades \
-   (si defiende alto → atacar por la espalda; si σ alto → atacar rápido en transición; \
-   si sesgo lateral claro → sobrecargar el flanco libre; si compacto pero estrecho → por fuera).
-7. VULNERABILIDAD: combinación de 2-3 métricas, no una sola.
-8. RECOMENDACIONES: específicas y medibles. Ejemplo válido: "Replegar la línea a ~35m cuando \
-   se pierde el balón en campo propio para cerrar el espacio que el rival explota en transición \
-   rápida (transición centroide {away_team}: X s)". Inválido: "mejorar la defensa".
-9. Si un dato es '?' dilo explícitamente. No inventes nombres de jugadores.
-10. Tono: analista UEFA hablando a un entrenador de fútbol base. Directo, técnico, 5 minutos de lectura.
+1. Cita SIEMPRE el valor numérico exacto seguido de su interpretación táctica. Sin números no hay análisis.
+2. COMPARA los dos equipos en cada punto — la diferencia relativa vale más que el valor absoluto.
+3. El mapa zonal 3×5→3×3 es la evidencia más rica: cruza franja lateral (der/centro/izq) × tercio \
+   (def/med/atk). Identifica la celda con mayor desequilibrio y extrae la consecuencia táctica concreta.
+4. CRUZA métricas para encontrar vulnerabilidades reales:
+   • Línea alta + σ alto → espacio a la espalda explotable con diagonal.
+   • Mucho juego en campo rival + box_occ bajo → llega arriba pero no pisa el área.
+   • Sesgo lateral + celda flanco dominada → sobrecargan ese pasillo → el opuesto está libre.
+   • Compacidad baja + anchura alta → mucho espacio entre líneas → pase interior en profundidad.
+5. PRESSING AL RIVAL — triggers concretos: en qué zona del campo pierde el balón (según mapa zonal), \
+   con qué distancia (pressing_dist), con qué sistema (pressing alto, medio, bajo, BDP, pressing tras pérdida).
+6. ENTRADA AL PARTIDO — estructura inicial: qué sistema/posición usar los primeros 15 min según debilidades \
+   del rival detectadas.
+7. Si un dato es '?' dilo explícitamente. Nunca inventes valores ni nombres de jugadores.
+8. Tono: analista UEFA hablando a un entrenador de fútbol base. Directo, técnico, 4-5 minutos de lectura máximo.
 
-Responde en español con EXACTAMENTE este formato (no añadas ni elimines secciones):
+Responde en español con EXACTAMENTE este formato (no añadas ni elimines secciones, rellena cada punto con datos reales):
 
 ## Resumen ejecutivo
-(3-4 frases: quién dominó territorialmente y en qué zonas, el patrón táctico diferencial, \
-y si hay diferencias significativas entre tiempos si se analizaron ambos)
+(3-4 frases: quién dominó y en qué zonas concretas, el patrón táctico diferencial clave, \
+y evolución entre tiempos si se analizaron ambos — cita 2-3 métricas con sus valores)
 
 ## {home_team} — {h_form}
-**Control del partido:** (posesión + territorio + qué tercios y pasillos dominaron vs cedieron)
-**Bloque defensivo:** (línea def + compacidad + estabilidad — qué sistema defensivo revela)
-**Pressing y transiciones:** (intensidad pressing + % press alto + velocidad de transición)
-**Capacidad ofensiva:** (ocupación área + tercio ataque + sesgo lateral + peligrosidad real)
-**Vulnerabilidad principal:** (2-3 métricas combinadas que definen el punto más explotable)
+**Control del partido:** posesión % + territorio % + tercios y pasillos dominados (con datos del mapa zonal)
+**Bloque defensivo:** defensa replegada Xm (con su margen) + compacidad Xm + estabilidad σXm — qué sistema revela
+**Pressing y transiciones:** pressing_dist Xm + press_alto X% + transición centroide Xs
+**Capacidad ofensiva:** box_occ X jug/frame + presencia en tercio ataque + sesgo lateral
+**Vulnerabilidad principal:** combinación de 2-3 métricas concretas — el punto más explotable
 
 ## {away_team} — {a_form}
-**Control del partido:** ...
-**Bloque defensivo:** ...
-**Pressing y transiciones:** ...
-**Capacidad ofensiva:** ...
-**Vulnerabilidad principal:** ...
+**Control del partido:** ídem con datos de {away_team}
+**Bloque defensivo:** ídem
+**Pressing y transiciones:** ídem
+**Capacidad ofensiva:** ídem
+**Vulnerabilidad principal:** ídem
 
 ## Comparativa directa
-- **Línea defensiva:** (quién defiende más alto, diferencia exacta en metros, espacio generado)
-- **Pressing:** (quién presiona más intensamente, en qué zona del campo, con qué distancia al balón)
-- **Bloque:** (compacidad y anchura comparada — ¿quién gestiona mejor el espacio entre líneas?)
-- **Zona clave del mapa:** (la celda 3×3 con mayor desequilibrio — qué implica tácticamente)
-- **Intensidad física:** (comparativa de ratios HSR y sprints si los datos lo permiten)
+- **Altura defensiva:** defensa replegada y % de juego en campo propio; no destacar diferencias dentro del margen
+- **Pressing:** quién presiona más, a qué distancia, en qué zona del campo
+- **Bloque:** compacidad y anchura comparada — quién gestiona mejor el espacio entre líneas
+- **Zona clave:** la celda 3×3 con mayor desequilibrio y su consecuencia táctica
+- **Físico:** comparativa HSR/jugador y sprints/jugador si los datos lo permiten
 
 ## Plan de partido — cómo atacar al rival
 **Si juegas contra {away_team}:**
-- **Pressing:** cuándo y dónde presionar (trigger concreto basado en sus zonas de pérdida y transición)
-- **Cómo entrar al partido:** qué sistema/estructura usar los primeros minutos según sus debilidades
-- **Zonas a explotar:** qué pasillo atacar preferentemente y por qué (datos del mapa zonal)
-- **En transición:** cómo aprovechar su velocidad de cambio de bloque
+- **Pressing trigger:** cuándo y dónde presionar — zona de pérdida habitual según mapa + transición_s
+- **Estructura inicial (0-15 min):** qué sistema usar según sus debilidades detectadas
+- **Pasillo prioritario:** qué flanco atacar y por qué (celda del mapa zonal)
+- **En transición:** cómo explotar su tiempo de reorganización (transición_s + σ defensivo)
 
 **Si juegas contra {home_team}:**
-- **Pressing:** cuándo y dónde presionar
-- **Cómo entrar al partido:** estructura inicial recomendada
-- **Zonas a explotar:** pasillo prioritario según mapa zonal
-- **En transición:** cómo aprovechar sus tiempos de reorganización
+- **Pressing trigger:** ídem
+- **Estructura inicial (0-15 min):** ídem
+- **Pasillo prioritario:** ídem
+- **En transición:** ídem
 
 ## Recomendaciones para el entrenamiento
-- **{home_team}:** (2 ejercicios o situaciones tácticas concretas a trabajar esta semana, \
-basadas en las métricas — cita el valor que motiva cada ejercicio)
-- **{away_team}:** (ídem)
+- **{home_team}:** 2 situaciones de entrenamiento concretas — cita el valor métrico que las motiva
+- **{away_team}:** ídem
 
 ## Conclusión
-(2 frases: el factor diferencial del partido y la tendencia más importante para preparar el próximo)"""
+(2 frases: el factor diferencial del partido y la única cosa más importante a preparar para el próximo)"""
+    return prompt if show_poss else _prompt_sin_balon(prompt, cfg)
+
+
+def _prompt_sin_balon(prompt: str, cfg: dict) -> str:
+    """Motor v5: quita del prompt lo que no es fiable (balón, transición, físico) y añade la tabla por partes."""
+    fuera = ('  Posesión estimada', '  Transición centroide', '  Pressing global (3', 'Transición centroide:', '  <7s explosiva',
+             'Pressing global (3 más próximos):', '  <10m agresivo', 'HSR/jugador estimado:', '  <200m actividad',
+             'Estabilidad def. σ:', '  <3m muy organizado', '   • Transición del centroide', '   • Velocidad máxima',
+             '   • HSR/jug', '   • ratio_ata/def', '⚠️ ORIENTATIVO', '- **Físico:**', '   • Línea alta + σ alto', '5. PRESSING AL RIVAL',
+             '   con qué distancia (pressing_dist)')
+    out, fis = [], False
+    for ln in prompt.splitlines():
+        if ln.startswith('── FÍSICO'): fis = True                 # bloque físico completo, hasta la guía
+        if fis and ln.startswith('Eres') or ln.startswith('════'): fis = False
+        if fis or ln.startswith(fuera): continue
+        out.append(ln)
+    t = '\n'.join(out)
+    for a, b in (('Control territorial, posesión estimada', 'Control territorial'),
+                 ('posesión % + territorio %', 'territorio %'),
+                 ('pressing_dist Xm + press_alto X% + transición centroide Xs', 'press_alto X% + jugadores en campo rival'),
+                 ('**Pressing y transiciones:**', '**Presión:**'),
+                 (', y trata como orientativas las métricas que dependen del balón (pressing global)', ''),
+                 ('\n6. ENTRADA', '\n5. ENTRADA'), ("\n7. Si un dato", "\n6. Si un dato"), ('\n8. Tono', '\n7. Tono'),
+                 (', a qué distancia, en qué zona del campo', ' y cómo cambia entre partes'),
+                 ('zona de pérdida habitual según mapa + transición_s', 'según mapa zonal y % de juego en campo rival'),
+                 ('cómo explotar su tiempo de reorganización (transición_s + σ defensivo)', 'cómo explotar la altura de su línea y su bloque')):
+        t = t.replace(a, b)
+    filas = cfg.get('halves_table')
+    if filas:
+        h, a = cfg.get('home_team', 'Local'), cfg.get('away_team', 'Visitante')
+        tab = ['── EVOLUCIÓN POR PARTES — alta fiabilidad ──', f'  Métrica: {h} 1T → 2T  |  {a} 1T → 2T']
+        tab += [f'  {n}: {h1} → {h2}  |  {a1} → {a2}' for n, h1, h2, a1, a2 in filas]
+        k = t.index('── CONTROL TERRITORIAL POR ZONA') if '── CONTROL TERRITORIAL POR ZONA' in t else t.index('═' * 60)
+        t = t[:k] + '\n'.join(tab) + '\n\n' + t[k:]
+    return t + """
+
+REGLAS DE ESTE PARTIDO (mandan sobre todo lo anterior):
+- No hay datos fiables de posesión, pérdidas, robos, goles, tiempos de transición, velocidad ni sprints: no los cites ni los deduzcas.
+- La evolución entre partes debe estar en el resumen y pesar en las conclusiones.
+- Los datos dicen dónde están los jugadores, no por qué. Presenta causas y consejos como hipótesis que hay que confirmar en vídeo.
+- Una diferencia de menos de 2 m o de 2 puntos es un empate: no construyas un consejo sobre ella.
+- «Flanco der./izq.» es visto por el local cuando ataca (las dos partes ya están orientadas igual); para el visitante es el contrario.
+- Usa coma decimal."""
+
+
+def ask_claude_cli(prompt: str, model: str = 'opus', timeout: int = 600) -> str:
+    """Pide el texto a `claude -p` (sesión de Claude Code ya iniciada, sin API key).
+
+    Sin herramientas, MCP ni configuración del proyecto, y desde una carpeta vacía: el modelo solo ve el prompt.
+    """
+    import os, shutil, subprocess, tempfile
+    exe = shutil.which('claude')
+    if not exe:
+        raise RuntimeError('no encuentro `claude`: instala Claude Code e inicia sesión')
+    # sin la API key en el entorno, la CLI usa la sesión del usuario; sin CLAUDECODE* se puede lanzar desde Claude Code
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN') and not k.startswith('CLAUDECODE')}
+    cmd = [exe, '-p', '--model', model, '--output-format', 'text', '--safe-mode', '--strict-mcp-config',
+           '--no-session-persistence', '--tools', '', '--system-prompt',
+           'Eres un analista tactico de futbol. Responde solo con el informe en Markdown pedido y usa solo los datos dados.']
+    with tempfile.TemporaryDirectory() as tmp:
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding='utf-8',
+                           env=env, cwd=tmp, timeout=timeout)
+    if r.returncode or not r.stdout.strip():
+        raise RuntimeError(f'claude -p ha fallado (código {r.returncode}): {(r.stderr or r.stdout).strip()[:500]}')
+    return r.stdout.strip() + '\n'
 
 
 def generate_ai_analysis(physical_df: pd.DataFrame,
@@ -3071,7 +3425,8 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
 
     init_undistort_maps(half_h, vid_w)
 
-    limite_x = config.get('limite_x', compute_limite_x(H_a, H_b, vid_w, half_h))
+    limite_x    = config.get('limite_x',    compute_limite_x(H_a, H_b, vid_w, half_h))
+    seam_margin = config.get('seam_margin_m', compute_seam_margin(H_a, H_b, vid_w, half_h))
 
     tracker_type = config.get('tracker_type', 'bytetrack')
     if tracker_type == 'bytetrack':
@@ -3092,6 +3447,7 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
             lost_s=config.get('v3_lost_s',                  V3_LOST_S),
             gallery_ttl_s=config.get('track_gallery_ttl_s', V3_GALLERY_TTL_S),
             reid_hue_thresh=config.get('track_reid_hue_thresh', V3_REID_HUE_THRESH),
+            class_decay=config.get('track_class_decay', 1.0),
         )
     else:
         tracker = KalmanFieldTracker(fps=fps)
@@ -3185,6 +3541,7 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
     def _proto_is_v3(proto):
         return proto is not None and any('hue_sig' in p for p in proto.values())
     _use_v3 = _proto_is_v3(protos_day) or _proto_is_v3(protos_night)
+    _v4 = config.get('classifier', 'v3') == 'v4'   # lógica de equipos endurecida (ver docs)
 
     def _track_half_local(model, half_img, H, protos, _conf):
         results = model.predict(half_img, conf=_conf, verbose=False, device=device, half=half_prec, imgsz=imgsz)
@@ -3219,12 +3576,14 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
                     torso = get_torso_crop(crop)
 
                 if _use_v3 and any('hue_sig' in p for p in protos.values()):
-                    cls_name, _, _, _ = classify_player_v3(crop, protos,
-                                                            grass_hue=gh, mask=mask)
+                    cls_name, _, _, _sc = classify_player_v3(crop, protos,
+                                                              grass_hue=gh, mask=mask,
+                                                              strict=_v4)
                     hue_sig = get_hue_signature_masked(crop, mask, gh).tolist()
                 else:
                     cls_name, _ = classify_player(torso, protos, gh)
                     hue_sig = None
+                    _sc = {}
 
                 _, color_mean, _ = get_player_color(torso, gh)
                 cx_px = (x1 + x2) / 2.0
@@ -3233,6 +3592,19 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
                     xm, ym = pixel_to_field(cx_px, cy_px, H)
                 except Exception:
                     xm, ym = None, None
+
+                # classifier v4: un portero solo puede estar junto a una línea de fondo.
+                # Si el color dice 'gk_*' pero está en el centro del campo, es un jugador:
+                # se queda con el mejor de player_home/player_away por firma de tono (o unknown).
+                if _v4 and cls_name in ('gk_home', 'gk_away') and xm is not None:
+                    if GK_ZONE_M < xm < field_length - GK_ZONE_M:
+                        _pl = {k: v for k, v in _sc.items() if k in ('player_home', 'player_away')}
+                        cls_name = 'unknown'
+                        if _pl:
+                            _k = min(_pl, key=_pl.get)
+                            _md = protos[_k].get('max_dist', CLASSIFY_V3_MAX_SCORE)
+                            if _pl[_k] <= _md * 1.4:
+                                cls_name = _k
                 dets.append({
                     'bbox_px':    (int(x1), int(y1), int(x2), int(y2)),
                     'conf':       float(conf_val),
@@ -3262,10 +3634,17 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
     _gk_confirmed   = {}  # gid -> clase GK confirmada ('gk_home' | 'gk_away')
     _gk_gone_frames = {}
     _gk_far_frames  = {}
-    GK_CONFIRM_F    = 5   # frames consecutivos requeridos para confirmar GK (evita confirmaciones espurias)
+    GK_CONFIRM_F    = 3   # frames consecutivos requeridos para confirmar GK (evita confirmaciones espurias)
     GK_EXPIRE_F     = 270   # >= V3_LOST_S*FPS (8s×30=240) + margen
     GK_FAR_EXPIRE_F = 30    # frames fuera del área penal antes de desconfirmar
+    # Origen del ritmo de detección (cada skip_frames). Permite procesar 1T y 2T en procesos
+    # independientes con exactamente los mismos frames de detección que un único proceso.
+    _bright_ema, _light_state = None, None   # estado de la histéresis día/noche (classifier v4)
+    _phase0 = config.get('phase_origin', start_f)
+    _skip_until = -1   # salto de descanso: frames < _skip_until no se decodifican
     for n_proc in range(n_frames):
+        if start_f + n_proc < _skip_until:
+            continue
         ret, frame = cap.read()
         if not ret:
             break
@@ -3277,23 +3656,51 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
         if not _in_play(frame_idx):
             last_unified = []
             tracker.update(frame_idx, [])
+            # Salto directo al siguiente intervalo de juego (el tracker expira por
+            # diferencia de índice de frame, así que un único update vacío basta).
+            if match_intervals is not None and config.get('seek_breaks', True):
+                _nxt = min((s for s, _e in match_intervals if s > frame_idx), default=None)
+                # Solo si el hueco supera con creces lost_s + gallery_ttl (~130 s):
+                # así el estado final del tracker es idéntico al de recorrerlo frame a frame.
+                if _nxt is not None and _nxt - frame_idx > int(300 * fps):
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, _nxt)
+                    _skip_until = _nxt
             # Actualizar progreso visual sin grabar datos
             if n_proc % max(1, n_frames // 200) == 0:
                 pct = int(n_proc / n_frames * 100)
                 progress_dict.update({'pct': pct, 'frame_idx': frame_idx})
             continue
 
-        if n_proc % skip_frames == 0:
+        if (frame_idx - _phase0) % skip_frames == 0:
             cam_a = preprocess_half(frame[:half_h, :], 'left')
             cam_b = preprocess_half(frame[half_h:,  :], 'right')
-            protos = select_protos(frame, protos_day, protos_night, bright_thresh)
+            if _v4 and protos_day is not None and protos_night is not None and protos_day is not protos_night:
+                # v4: brillo suavizado + histéresis (±6) para que los prototipos día/noche no
+                # parpadeen cuando el brillo oscila alrededor del umbral (atardecer, nubes).
+                _b = frame_brightness(frame)
+                _bright_ema = _b if _bright_ema is None else 0.9 * _bright_ema + 0.1 * _b
+                if _light_state == 'day' and _bright_ema < bright_thresh - 6:
+                    _light_state = 'night'
+                elif _light_state == 'night' and _bright_ema > bright_thresh + 6:
+                    _light_state = 'day'
+                elif _light_state is None:
+                    _light_state = 'day' if _bright_ema > bright_thresh else 'night'
+                protos = protos_day if _light_state == 'day' else protos_night
+            else:
+                protos = select_protos(frame, protos_day, protos_night, bright_thresh)
             dets_a = _track_half_local(model_A, cam_a, H_a, protos, conf_thresh)
             dets_b = _track_half_local(model_B, cam_b, H_b, protos, conf_thresh)
+            # Dedup limitado a la franja del seam (|x - limite_x| <= seam_margin).
+            # cut_x y margin se calculan dinámicamente desde las homografías:
+            #   - limite_x: media entre max(x) Cam A y min(x) Cam B = centro del solape
+            #   - seam_margin: 15% del solape + 2 m buffer, capado a 8 m
             last_unified = _global_nms(
-                _full_field_dedup(
+                _unify_seam(
                     [{**d, 'cam': 'A'} for d in dets_a],
                     [{**d, 'cam': 'B'} for d in dets_b],
-                ), field_length, field_width)
+                    cut_x=limite_x,
+                    margin=seam_margin,
+                ), field_length, field_width, min_dist=float(config.get('nms_m', GLOBAL_NMS_M)))
 
         tracked = tracker.update(frame_idx, last_unified)
 
@@ -3397,8 +3804,8 @@ def _process_segment_inner(vid_pan, vid_std, H_a, H_b,
                                 home_attacks_left=hal,
                                 field_l=field_length,
                                 field_a=field_width,
-                                min_color_gate=0.45,
-                                min_combined=0.60,
+                                min_color_gate=0.30,
+                                min_combined=0.45,
                             )
                             if gk_cls == 'gk_home' and not _p2_has_home:
                                 d['cls'] = gk_cls

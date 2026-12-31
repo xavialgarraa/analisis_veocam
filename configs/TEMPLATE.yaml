@@ -1,0 +1,29 @@
+# ============================================================================
+#  Plantilla de partido nuevo (motor v5)  —  copia este fichero y rellena lo de arriba
+#     1) python run_match.py configs/mi_partido.yaml --stages setup    -> revisa outputs/<name>/setup/
+#     2) python run_match.py configs/mi_partido.yaml --stages all      -> partido completo
+#  Rutas relativas a la raíz del repo (o absolutas). Guía: docs/NUEVO_PARTIDO.md
+# ============================================================================
+name: mi_partido                 # carpeta de salida: outputs/<name>/
+home_team: Local
+away_team: Visitante
+date: 2026-01-01
+competition: Primera Catalana
+venue: Campo
+video_pan: data/videos/mi_partido_pan.mp4     # panorámico 2048x2048 (obligatorio)
+video_std: data/videos/mi_partido_std.mp4     # estándar 1080p (solo para clips "broadcast")
+
+# Color de CAMISETA. Obligatorios home y away; el resto ayuda. Varios tonos: [azul, blanco]
+# rojo granate naranja amarillo amarillo_neon lima verde turquesa celeste azul azul_marino lila morado rosa negro gris blanco
+kits: {home: azul, away: rojo, referee: amarillo_neon}
+
+processing: {engine: v5}
+clips: {style: panoramic, seconds: 20, n_auto: 4}     # list: - {name: gol_1, start_min: 45.2, seconds: 25}
+
+# ---- Todo esto se deduce solo. Escríbelo únicamente para corregirlo ----------
+# field: {length: 100.0, width: 64.0}        # medidas reales: si se conocen, la calibración las respeta
+# homography_a: ruta/camA.npy                # calibración propia (la aplicación la genera al marcar el campo)
+# homography_b: ruta/camB.npy
+# halves: {t1: [8.62, 52.28], t2: [71.83, 118.38]}      # minutos de vídeo
+# home_attacks_high_x: true                  # el local ataca hacia x alto (portería en x=L) en la 1.ª parte
+# colors: {home: '#1d70b8', away: '#e63946'} # colores de las figuras (por defecto, los de `kits`)

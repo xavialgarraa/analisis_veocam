@@ -1,0 +1,25 @@
+# Figueres vs Can Gibert (vídeo del 10-06-2026). En junio se procesó la 1.ª parte con la app; esta es la versión headless.
+name: figueres_v5
+home_team: Figueres
+away_team: Can Gibert
+competition: Primera Catalana
+
+video_pan: data/videos/figueres-cangibert_pan.mp4
+video_std: data/videos/figueres-cangibert_std.mp4
+homography_a: data/calib/figueres_camA.npy    # automática (auto_homography.py)
+homography_b: data/calib/figueres_camB.npy
+prototypes_day: data/videos/figueres_prototypes_auto.pkl   # generador --auto_from prototypes_figcgi.pkl
+field: {length: 104.3, width: 70.4}        # medidas estimadas por la calibración automática
+kits: {home: [azul, blanco], away: rojo, referee: amarillo_neon, gk_home: negro, gk_away: blanco}
+
+# fronteras verificadas sobre el vídeo estándar (saque y pitido); la grabación acaba en 119,9
+halves:
+  t1: [8.65, 56.80]
+  t2: [71.95, 119.75]
+
+home_attacks_high_x: true                  # verificado con los porteros
+colors: auto
+
+processing: {engine: v5, skip_frames: 3, conf_thresh: 0.35, imgsz: 1280, tracker: strongkalman, gpu_preprocess: true, seek_breaks: true}
+clips: {style: panoramic, seconds: 20, n_auto: 4}
+date: '2026-03-01'

@@ -15,50 +15,32 @@ env/
 .ipynb_checkpoints/
 *.ipynb_checkpoints
 
-# Datos y vídeos — ignora todo en data/ excepto los ejemplos de Banyoles
-data/*
-!data/example_banyoles/
-!data/example_banyoles/*
+# Datos y vídeos (demasiado grandes)
+data/
 *.mp4
 *.avi
 *.mov
 *.mkv
 
-# Modelos YOLO — ignora runs/ excepto el modelo de balón y el README del de jugadores
-runs/*
-!runs/detect/
-runs/detect/*
-!runs/detect/modelo_ball_v33/
-runs/detect/modelo_ball_v33/*
-!runs/detect/modelo_ball_v33/weights/
-runs/detect/modelo_ball_v33/weights/*
-!runs/detect/modelo_ball_v33/weights/best.pt
-!runs/detect/modelo_players_v24_panoramic2/
-runs/detect/modelo_players_v24_panoramic2/*
-!runs/detect/modelo_players_v24_panoramic2/weights/
-runs/detect/modelo_players_v24_panoramic2/weights/*
-!runs/detect/modelo_players_v24_panoramic2/weights/README.md
+# Modelos YOLO entrenados
+runs/
+*.pt
 *.onnx
 *.engine
 
-# Prototipos y calibración — excepto los del ejemplo Banyoles
+# Prototipos y calibración (específicos de cada partido/campo)
 *.pkl
-!data/example_banyoles/*.pkl
 *.npy
-!data/example_banyoles/*.npy
-*.pt
-!runs/detect/modelo_ball_v33/weights/best.pt
-
-# Archivos temporales
-*.csv
-!data/example_banyoles/*.csv
-tiempos_partido.json
-rows_cache.pkl
 
 # Imágenes de debug y diagnóstico
 debug_*.png
 diag_*.png
 nb_extract_*.png
+
+# Archivos temporales
+*.csv
+tiempos_partido.json
+rows_cache.pkl
 
 # IDEs
 .vscode/
@@ -69,3 +51,18 @@ nb_extract_*.png
 # OS
 .DS_Store
 Thumbs.db
+
+# Resultados generados por run_match.py
+outputs/
+
+# Carpetas para entregar que crea app_partido.py
+entregas/
+
+entrega/
+
+# Entornos, copias locales y material de terceros
+tfg-cv/
+_local/
+PnLCalib/
+panoramic-cam-1*/
+*.pth

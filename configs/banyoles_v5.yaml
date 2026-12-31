@@ -1,0 +1,13 @@
+# Banyoles vs Mollet (28-02-2026, jornada 20, 2-1) — motor v5 (homografía, medidas, tiempos y dirección de ataque automáticos)
+name: banyoles_v5
+home_team: Banyoles
+away_team: Mollet
+competition: Primera Catalana
+video_pan: data/videos/veo_panoramico_banyoles.mp4
+video_std: data/videos/veo_standard_banyoles.mp4
+kits: {home: [azul, blanco], away: negro, referee: [verde, turquesa]}
+processing: {engine: v5}
+# Goles a mano: el 1-0 llega en la última jugada de la 1.ª parte y no hay saque de centro. Los otros dos son los que detecta el sistema.
+goals: [{video_min: 49.78, team: home, exacto: true}, {video_min: 75.11, team: home}, {video_min: 111.02, team: away, exacto: true}]
+clips: {style: panoramic, seconds: 20, n_auto: 4}
+date: '2026-02-28'

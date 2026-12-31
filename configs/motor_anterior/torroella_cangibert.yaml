@@ -1,0 +1,24 @@
+# Torroella de Montgrí vs Can Gibert  (vídeo tor-cgi, calibración y prototipos del 29-05-2026)
+name: torroella_cangibert
+home_team: Torroella
+away_team: Can Gibert
+competition: Primera Catalana
+venue: Torroella de Montgrí
+
+video_pan: data/videos/tor-cgi_pan.mp4
+video_std: data/videos/tor-cgi_std.mp4
+homography_a: data/videos/camA-match_homography.npy
+homography_b: data/videos/camB-match_homography.npy
+prototypes_day: data/prototipos/prototypes_v3_tor_cgi.pkl
+field: {length: 100.0, width: 60.0}          # medidas usadas al generar los prototipos
+
+# Fronteras verificadas a mano sobre el vídeo estándar (la propuesta automática de `times` incluía calentamiento):
+# 1T: saque ~16,3 · pitido ~67,6 | 2T: saque ~82,0 · la grabación termina (132,4) con el juego en marcha
+halves:
+  t1: [16.3, 67.6]
+  t2: [82.0, 132.4]
+home_attacks_high_x: true     # corregido tras la ejecución: porteros 1T -> gk_away en x≈89, el local (Torroella) ataca hacia x alto
+colors: {home: '#e63946', away: '#1d70b8'}
+
+processing: {skip_frames: 3, conf_thresh: 0.35, imgsz: 1280, tracker: strongkalman, gpu_preprocess: true, seek_breaks: true}
+clips: {style: broadcast, seconds: 20, n_auto: 4}

@@ -1,0 +1,10 @@
+# Palamós vs Can Gibert — motor v5 (homografía, medidas, tiempos y dirección de ataque automáticos)
+name: palamos_cero
+home_team: Palamós
+away_team: Can Gibert
+competition: Primera Catalana
+video_pan: data/videos/palamos-cangibert-20260927_pan.mp4
+video_std: data/videos/palamos-cangibert-20260927_std.mp4
+kits: {home: amarillo, away: rojo, referee: negro}
+processing: {engine: v5}
+clips: {style: panoramic, seconds: 20, n_auto: 4}

@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Informe táctico del partido</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14171c;--mute:#5d6674;--line:#dde1e7;--grid:#e9ecf0;--accent:#0b6bcb;--pitch:#2f7d46;--pitchln:rgba(255,255,255,.75)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0e1116;--card:#171b22;--ink:#e8ebf0;--mute:#9aa4b2;--line:#2a313c;--grid:#222832;--accent:#5aa6ff;--pitch:#1f5a32}}
+:root[data-theme=dark]{--bg:#0e1116;--card:#171b22;--ink:#e8ebf0;--mute:#9aa4b2;--line:#2a313c;--grid:#222832;--accent:#5aa6ff;--pitch:#1f5a32}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:.2rem 0}
+h2{font-size:1.05rem;margin:0 0 .6rem;display:flex;gap:.5rem;align-items:center;justify-content:space-between}
+.sub{color:var(--mute);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.sticky{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;margin:0 -16px;padding-left:16px;padding-right:16px;border-bottom:1px solid var(--line)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.range{flex:1;min-width:220px;display:flex;flex-direction:column;gap:2px}
+.range input{width:100%}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{border:1px solid var(--line);border-radius:10px;padding:10px}
+.kpi .t{font-size:.78rem;color:var(--mute)}
+.kpi .v{display:flex;justify-content:space-between;font-size:1.25rem;font-weight:650;margin-top:2px}
+.kpi .v span:first-child{color:var(--c1)}.kpi .v span:last-child{color:var(--c2)}
+.kpi .n{font-size:.7rem;color:var(--mute);margin-top:2px}
+canvas{width:100%;display:block;touch-action:pan-y}
+.heats{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.heats figure{margin:0}.heats figcaption{font-size:.85rem;color:var(--mute);margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{cursor:pointer;color:var(--mute);font-weight:600;user-select:none}
+.sw{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.4rem;vertical-align:-1px}
+.tablewrap{overflow-x:auto}
+video{width:100%;border-radius:8px;background:#000}
+.clips{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}
+@media(max-width:760px){.clips{grid-template-columns:1fr}}
+.cl{display:flex;flex-direction:column;gap:6px}
+.cl button{text-align:left}
+.note{font-size:.8rem;color:var(--mute)}
+table.st th{cursor:default}#ia h3{margin:1rem 0 .3rem}h3{font-size:.95rem}#ia ul{padding-left:1.2rem}.tscroll{overflow-x:auto}#ia th,#ia td{text-align:left;white-space:normal;vertical-align:top}#ia th:nth-child(n+2),#ia td:nth-child(n+2){padding-left:12px}
+img.fig{width:100%;border-radius:8px;border:1px solid var(--line)}
+.legend{display:flex;gap:14px;font-size:.85rem;flex-wrap:wrap}
+.zonas{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.zonas figure{margin:0}.zonas canvas{border-radius:8px}.zonas figcaption{font-size:.8rem;color:var(--mute);margin-top:4px}
+.zonas figcaption b{color:var(--ink);font-size:.92rem;display:block}
+.replay canvas{border-radius:8px;max-width:860px;margin:0 auto}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.ctl input[type=range]{flex:1;min-width:160px}
+.mono{font-variant-numeric:tabular-nums}
+@media print{.sticky,.ctl,button,select{display:none!important}.card{break-inside:avoid}body{background:#fff}}
+.warn{background:#fff3cd;color:#664d03;border-radius:8px;padding:8px 10px;font-size:.85rem}
+.lay{display:flex;align-items:flex-start;max-width:1340px;margin:0 auto}
+.lay>.wrap{flex:1;min-width:0;margin:0}
+#menu{position:sticky;top:0;flex:0 0 218px;max-height:100vh;overflow-y:auto;padding:18px 8px 18px 16px;display:flex;flex-direction:column;gap:2px}
+#menu a{display:block;padding:7px 12px;border-radius:8px;color:var(--ink);text-decoration:none;font-size:.9rem;white-space:nowrap}
+#menu a:hover{background:var(--card)}#menu a.on{background:var(--accent);color:#fff;font-weight:600}
+#menu a.volver{border:1px solid var(--line);background:var(--card);color:var(--accent);font-weight:600;margin-bottom:6px}
+#menu b{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em;color:var(--mute);padding:12px 12px 3px;font-weight:700}
+.card{scroll-margin-top:112px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:4px 28px}
+.kpi{border:0;border-bottom:1px solid var(--line);border-radius:0;padding:9px 0}
+.kpi .v{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;margin:0}
+.kpi .v>span{font-size:1.2rem;font-weight:500}.kpi .v>span.mas{font-weight:800}
+.kpi .v>span:first-child{color:var(--ink);text-align:left}.kpi .v>span:last-child{color:var(--ink);text-align:right}
+.kpi .t{text-align:center;font-size:.85rem;color:var(--ink)}
+.cmp{display:flex;gap:3px;height:8px;border-radius:6px;overflow:hidden;margin:5px 0 3px;background:var(--line)}.cmp i{display:block}
+.kpi .n{text-align:center}
+#marcador{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 12px;margin-bottom:8px}
+#marcador .eq i{display:block;width:30px;height:30px;border-radius:50%;margin:0 auto 6px;border:2px solid var(--line)}
+#marcador .eq b{display:block;font-size:1.15rem}#marcador .eq small{display:block;color:var(--mute);margin-top:4px;min-height:1.2em}
+#marcador .res{font-size:3rem;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}#marcador .res em{font-style:normal;color:var(--mute);padding:0 10px}
+header .sub{text-align:center;margin-bottom:6px}
+#ia .clave{background:color-mix(in srgb,var(--accent) 9%,transparent);border-left:4px solid var(--accent);border-radius:8px;padding:4px 16px;font-size:1.02rem}
+#ia details{border-bottom:1px solid var(--line);padding:10px 2px}#ia summary,#cjug summary,details>summary{cursor:pointer;font-weight:650}
+#ia .equipos{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:12px 0}
+#ia .equipo{border:1px solid var(--line);border-top:4px solid;border-radius:10px;padding:2px 14px}
+.raya{display:inline-block;width:22px;border-top:3px dashed;margin-right:6px;vertical-align:middle}
+@media print{#ia details>*{display:block}}
+.figura{margin:0;padding:14px 0;border-bottom:1px solid var(--line)}.figura:last-child{border-bottom:0}.figura h3{margin:0 0 4px;font-size:1.02rem}.figura p{margin:0 0 10px;color:var(--mute);font-size:.9rem}
+@media(max-width:980px){.lay{display:block}#menu{z-index:8;flex-direction:row;background:var(--bg);border-bottom:1px solid var(--line);overflow-x:auto;padding:8px 12px}#menu b{display:none}#menu a.volver{margin:0}.sticky{position:static}.card{scroll-margin-top:60px}}
+@media print{#menu{display:none}}
+</style>
+</head>
+<body>
+<div class="lay">
+<nav id="menu"><!--volver--></nav>
+<div class="wrap">
+  <header>
+    <h1 id="title"></h1>
+    <div class="sub" id="subtitle"></div>
+    <div id="goals" style="margin-top:6px"></div>
+  </header>
+
+  <div class="sticky">
+    <div class="row">
+      <button data-p="total" class="on">Partido</button><button data-p="1T">1.ª parte</button><button data-p="2T">2.ª parte</button>
+      <div class="range"><div class="row" style="justify-content:space-between"><span id="rlabel"></span><button id="reset" style="padding:2px 8px">restablecer</button></div>
+        <input type="range" id="r0" min="0" step="0.25"><input type="range" id="r1" min="0" step="0.25">
+      </div>
+    </div>
+  </div>
+
+  <section data-grupo="Resumen" data-menu="Cifras clave" class="card"><h2>Resumen del tramo seleccionado</h2>
+    <div class="legend" id="leg"></div>
+    <div class="kpis" id="kpis" style="margin-top:8px"></div>
+    <p class="note" id="kpinote"></p>
+  </section>
+
+  <section data-grupo="Resumen" data-menu="Lectura del partido" class="card" id="iasec"><h2>Lectura del partido <span class="note">redactada por Claude a partir de estos datos</span></h2>
+    <div id="ia"></div>
+  </section>
+
+  <section data-grupo="Vídeo" data-menu="Goles y momentos" class="card" id="clipsec"><h2>Goles y momentos en vídeo</h2>
+    <div class="clips"><div><video id="vid" controls playsinline preload="none"></video></div><div class="cl" id="cl"></div></div>
+  </section>
+
+  <section data-grupo="Vídeo" data-menu="Partido entero" class="card" id="fullsec"><h2>Partido completo <span class="note">grabación entera con las marcas, sin el descanso</span></h2>
+    <div class="row" id="fullbtn" style="margin-bottom:8px"></div>
+    <video id="full" controls playsinline preload="none"></video>
+    <p class="note" id="fullnote"></p>
+  </section>
+
+  <section data-grupo="Táctica" data-menu="Dominancia" class="card"><h2>Dominancia <span class="note">minuto a minuto · arrastra = elegir tramo · toca = mover la repetición</span></h2>
+    <canvas id="cdom" height="190"></canvas>
+    <p class="note">Cada punto es un minuto: hacia arriba domina el local y hacia abajo el visitante. El índice combina territorio (40 %), ataque en el último tercio (35 %), presencia en el área (15 %) y balón (10 %). Los balones marcan los goles, con el color de quien marca.</p>
+  </section>
+
+  <section data-grupo="Táctica" data-menu="Repetición" class="card replay"><h2>Repetición táctica <span class="note mono" id="tclock"></span></h2>
+    <canvas id="crep"></canvas>
+    <div class="ctl">
+      <button id="play">▶</button>
+      <input type="range" id="tsl" min="0" step="1" value="0">
+      <select id="spd"><option value="1">×1</option><option value="2">×2</option><option value="5" selected>×5</option><option value="10">×10</option></select>
+      <label class="note"><input type="checkbox" id="lines" checked> líneas defensivas</label>
+      <label class="note"><input type="checkbox" id="ids" checked> IDs</label>
+    </div>
+    <p class="note">Una foto por segundo, con las posiciones ya proyectadas al campo. Línea discontinua = media de los <span id="rank"></span> jugadores de campo más retrasados de cada equipo. Rombo = portero, cuadrado = árbitro, círculo blanco = balón. Pulsa un jugador de la tabla de abajo para resaltarlo aquí.</p>
+  </section>
+
+  <section data-grupo="Táctica" data-menu="Posiciones según el balón" class="card" id="formasec"><h2>Cómo se colocan según dónde está el balón <span class="note" id="formanote"></span></h2>
+    <div id="forma"></div>
+    <p class="note">Cada campo se lee igual: el equipo ataca <b>siempre hacia la derecha</b> (portería propia a la izquierda). Los puntos son la posición media de cada puesto, no de un jugador con dorsal; el cuadrado es el portero. Línea discontinua = media de los 2 jugadores de campo más retrasados, en metros desde la portería propia. El dibujo (4-3-3, etc.) es orientativo.</p>
+  </section>
+
+  <section data-grupo="Táctica" data-menu="Forma del equipo" class="card"><h2>Forma del equipo <select id="shape">
+      <option value="compact">Separación entre jugadores (m)</option><option value="def_line">Línea defensiva (m)</option><option value="width">Anchura (m)</option></select></h2>
+    <canvas id="cshape" height="170"></canvas>
+    <div class="legend" id="shapemed" style="margin-top:8px"></div>
+  </section>
+
+  <section data-grupo="Táctica" data-menu="Mapas de calor" class="card"><h2>Dónde juega cada equipo <span class="note" id="hnote"></span></h2>
+    <div class="heats">
+      <figure><canvas id="hh"></canvas><figcaption id="hhc"></figcaption></figure>
+      <figure><canvas id="ha"></canvas><figcaption id="hac"></figcaption></figure>
+      <figure><canvas id="hb"></canvas><figcaption>Balón (donde se detecta)</figcaption></figure>
+    </div>
+    <p class="note" id="dirnote"></p>
+  </section>
+
+  <section data-grupo="Datos" data-menu="Más datos" class="card"><h2>Más datos</h2>
+    <h3>Físico (aproximado: cámara, no GPS)</h3><div class="tablewrap"><table class="st" id="tfis"></table></div>
+    <h3>Llegadas y forma del bloque</h3><div class="tablewrap"><table class="st" id="tlle"></table></div>
+    <h3>Cada 15 minutos</h3><div class="tablewrap"><table class="st" id="ttra"></table></div>
+    <p class="note">Alta intensidad ≥ 20 km/h; sprint ≥ 25 km/h. «Llegada» = 4 o más jugadores en el último tercio, o 2 o más en el área rival: no son tiros ni ocasiones.</p>
+  </section>
+
+  <section data-grupo="Datos" data-menu="Jugadores" class="card"><h2>Jugadores <span class="row"><button data-t="home" class="on" id="tabh"></button><button data-t="away" id="taba"></button></span></h2>
+    <details><summary>Ver la tabla por trayectoria (no son dorsales)</summary>
+    <div class="tablewrap"><table id="ptab"><thead><tr><th data-k="id">ID</th><th data-k="min">Min en pantalla</th><th data-k="dist">Distancia (m)</th><th data-k="rate">m / min</th></tr></thead><tbody></tbody></table></div>
+    <p><button id="csv">Descargar tabla (CSV)</button> <button onclick="window.print()">Imprimir / PDF</button></p>
+    <p class="note">Los IDs son trayectorias del seguimiento automático (no dorsales): un jugador puede aparecer con más de un ID. Distancia estimada sobre posiciones proyectadas al campo.</p>
+    </details>
+  </section>
+
+  <section data-grupo="Datos" data-menu="Figuras" class="card"><h2>Figuras <span class="row"><select id="figp"><option value="total">Partido</option><option value="1T">1.ª parte</option><option value="2T">2.ª parte</option></select></span></h2>
+    <div id="figs"></div>
+  </section>
+
+  <p class="note" id="foot"></p>
+</div>
+
+</div>
+<script>
+const D = /*__DATA__*/null;
+const $ = s => document.querySelector(s);
+const fmt = (v, d = 1) => v == null || isNaN(v) ? '—' : v.toLocaleString('es-ES', {minimumFractionDigits: d, maximumFractionDigits: d});
+const C1 = D.colors.home, C2 = D.colors.away;
+document.documentElement.style.setProperty('--c1', C1); document.documentElement.style.setProperty('--c2', C2);
+document.title = 'Informe · ' + D.title;
+$('#title').textContent = D.title;
+$('#subtitle').textContent = [D.competition, D.venue, `${fmt(D.total, 1)} min de juego`].filter(Boolean).join(' · ');
+$('#leg').innerHTML = `<span><i class="sw" style="background:${C1}"></i>${D.home} (local)</span><span><i class="sw" style="background:${C2}"></i>${D.away} (visitante)</span>`;
+$('#tabh').textContent = D.home; $('#taba').textContent = D.away;
+const S = {r0: 0, r1: D.total, period: 'total', team: 'home', sortk: 'dist', sortd: -1, shape: 'compact'};
+const r0el = $('#r0'), r1el = $('#r1');
+[r0el, r1el].forEach(e => { e.max = Math.ceil(D.total); });
+const periodRange = p => p === '1T' && D.half1 ? [0, D.half1] : p === '2T' && D.half1 ? [D.half1, D.total] : [0, D.total];
+const binOf = m => Math.max(0, Math.min(Math.floor(m * 60 / D.binS), D.series.dom_smooth.length));
+const mean = (a, i0, i1) => { let s = 0, n = 0; for (let i = i0; i < i1; i++) { const v = a[i]; if (v != null) { s += v; n++; } } return n ? s / n : null; };
+
+const pct = v => v == null ? null : 100 * v;
+const wmean = (a, w, i0, i1, inv) => { let s = 0, n = 0; for (let i = i0; i < i1; i++) if (a[i] != null && w[i] != null) { const k = inv ? 1 - w[i] : w[i]; s += a[i] * k; n += k; } return n > 0 ? s / n : null; };
+
+function setRange(a, b, period) {
+  a = Math.max(0, Math.min(a, D.total)); b = Math.max(a + .25, Math.min(b, D.total));
+  S.r0 = a; S.r1 = b; S.period = period || 'custom';
+  r0el.value = a; r1el.value = b;
+  document.querySelectorAll('[data-p]').forEach(x => x.classList.toggle('on', x.dataset.p === S.period));
+  $('#rlabel').textContent = `Minutos de juego ${fmt(a, 0)}–${fmt(b, 0)}` + (D.half1 ? ` (1T hasta ${fmt(D.half1, 0)}')` : '');
+  update();
+}
+document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { const [a, c] = periodRange(b.dataset.p); setRange(a, c, b.dataset.p); });
+$('#reset').onclick = () => setRange(0, D.total, 'total');
+r0el.oninput = () => setRange(+r0el.value, Math.max(+r1el.value, +r0el.value + .25));
+r1el.oninput = () => setRange(Math.min(+r0el.value, +r1el.value - .25), +r1el.value);
+
+/* ---------- KPIs ---------- */
+function kpis() {
+  const b0 = binOf(S.r0), b1 = binOf(S.r1), s = D.series;
+  let pos = 0, tot = 0; for (let i = b0; i < b1; i++) if (s.dom_smooth[i] != null) { tot++; if (s.dom_smooth[i] > 0) pos++; }
+  const sum = D.summary[S.period];
+  const items = [];
+  const num = x => { const v = parseFloat(String(x).replace(',', '.')); return isNaN(v) ? 0 : v; };
+  const pair = (t, a, b, note) => { const x = num(a), y = num(b), p = x + y > 0 ? 100 * x / (x + y) : 50;
+    items.push(`<div class="kpi"><div class="v"><span class="${x >= y && x + y > 0 ? 'mas' : ''}">${a}</span><div class="t">${t}</div><span class="${y >= x && x + y > 0 ? 'mas' : ''}">${b}</span></div>`
+      + `<div class="cmp">${x + y > 0 ? `<i style="width:${p}%;background:var(--c1)"></i><i style="flex:1;background:var(--c2)"></i>` : ''}</div>${note ? `<div class="n">${note}</div>` : ''}</div>`); };
+  if (sum) {
+    const T = sum.tactical, P = sum.physical;
+    if (!D.extra.posesion_fiable) pair('Posesión (%)', fmt(T.possession_home_pct, 0), fmt(T.possession_away_pct, 0), '⚠ muy aproximada: en este partido el balón se ve poco'); else pair('Posesión (%)', fmt(T.possession_home_pct, 0), fmt(T.possession_away_pct, 0), 'aproximada: el balón no siempre se ve');
+    pair('Territorio (%)', fmt(T.territory_home_pct, 0), fmt(T.territory_away_pct, 0), '% del tiempo con más jugadores en campo rival que el otro');
+    pair('Distancia por jugador (km)', fmt(P.home.dist_per_player_m / 1000), fmt(P.away.dist_per_player_m / 1000), 'media de los de campo, estimada');
+    const F = D.extra.fisico[S.period];
+    if (F) { pair('Sprints del equipo', fmt(F.home.sprints_equipo, 0), fmt(F.away.sprints_equipo, 0), '≥ 25 km/h · orientativo, sin validar');
+      pair('Alta intensidad por jugador (m)', fmt(F.home.alta_int_m_jug, 0), fmt(F.away.alta_int_m_jug, 0), 'metros entre 20 y 25 km/h'); }
+  }
+  pair('Tiempo dominando (%)', fmt(tot ? 100 * pos / tot : null, 0), fmt(tot ? 100 * (tot - pos) / tot : null, 0), 'según la gráfica de dominancia');
+  pair('Separación entre jugadores (m)', fmt(mean(s.home_compact, b0, b1)), fmt(mean(s.away_compact, b0, b1)), 'menos = equipo más junto');
+  const dl = (t, k) => { const T = sum && sum.tactical, key = t + '_def_line_' + k; if (T && T[key] != null) return fmt(T[key], 0) + (T[key + '_ci'] ? ' ±' + fmt(Math.max(1, T[key + '_ci']), 0) : '');
+    return fmt(wmean(s[key], s[t + '_play_own'], b0, b1, k === 'high'), 0); };
+  if (!D.forma) pair('Defensa replegada (m)', dl('home', 'low'), dl('away', 'low'), 'a su portería, con el juego en su campo');
+  if (!D.forma) pair('Defensa adelantada (m)', dl('home', 'high'), dl('away', 'high'), 'a su portería, con el juego en campo rival');
+  pair('Anchura (m)', fmt(mean(s.home_width, b0, b1)), fmt(mean(s.away_width, b0, b1)), 'de banda a banda');
+  $('#kpis').innerHTML = items.join('');
+  $('#kpinote').textContent = sum ? 'Salen del seguimiento automático de la cámara: sirven para comparar los dos equipos y las dos partes, no son medidas exactas.'
+    : 'Tramo elegido a mano: posesión, territorio y datos físicos solo se calculan para el partido y para cada parte.';
+}
+
+/* ---------- gráficas ---------- */
+function setup(cv, h) { const r = devicePixelRatio || 1, w = cv.clientWidth; cv.width = w * r; cv.height = h * r; const c = cv.getContext('2d'); c.scale(r, r); return [c, w, h]; }
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function frame(c, w, h, pad, ymin, ymax, ticksY, fmtY) {
+  c.strokeStyle = css('--grid'); c.fillStyle = css('--mute'); c.font = '11px system-ui'; c.lineWidth = 1;
+  ticksY.forEach(v => { const y = pad.t + (1 - (v - ymin) / (ymax - ymin)) * (h - pad.t - pad.b); c.beginPath(); c.moveTo(pad.l, y); c.lineTo(w - pad.r, y); c.stroke(); c.textAlign = 'right'; c.fillText(fmtY(v), pad.l - 4, y + 4); });
+  const step = D.total > 60 ? 10 : 5; c.textAlign = 'center';
+  for (let m = 0; m <= D.total; m += step) { const x = pad.l + m / D.total * (w - pad.l - pad.r); c.fillText(m, x, h - 6); }
+  if (D.half1) { const x = pad.l + D.half1 / D.total * (w - pad.l - pad.r); c.strokeStyle = css('--mute'); c.setLineDash([4, 4]); c.beginPath(); c.moveTo(x, pad.t); c.lineTo(x, h - pad.b); c.stroke(); c.setLineDash([]); c.fillText('descanso', x, pad.t + 8); }
+}
+const xOf = (m, w, pad) => pad.l + m / D.total * (w - pad.l - pad.r);
+function shade(c, w, h, pad) { if (S.r0 <= 0 && S.r1 >= D.total - .02) return; c.fillStyle = 'rgba(11,107,203,.12)'; const a = xOf(S.r0, w, pad), b = xOf(S.r1, w, pad); c.fillRect(a, pad.t, b - a, h - pad.t - pad.b); }
+/* dominancia minuto a minuto: media de cada minuto; por encima domina el local, por debajo el visitante */
+function domMin() {
+  const v = D.series.dom_smooth, k = Math.round(60 / D.binS), out = [];
+  for (let m = 0; m * k < v.length; m++) out.push({m: m + .5, v: mean(v, m * k, Math.min(v.length, (m + 1) * k)) || 0});
+  return out;
+}
+function balon(c, x, y, col) {
+  c.beginPath(); c.arc(x, y, 7, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = col; c.stroke();
+  c.beginPath(); for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * 2 * Math.PI / 5; c.lineTo(x + 3 * Math.cos(a), y + 3 * Math.sin(a)); } c.closePath(); c.fillStyle = col; c.fill();
+}
+function drawDom() {
+  const cv = $('#cdom'), [c, w, h] = setup(cv, 190), pad = {l: 28, r: 8, t: 4, b: 34}, pts = domMin();
+  const y0 = pad.t + (h - pad.t - pad.b) / 2, H = (h - pad.t - pad.b) / 2, k = H / Math.max(.2, ...pts.map(q => Math.abs(q.v)));
+  const tramos = D.half1 ? [[0, D.half1], [D.half1, D.total]] : [[0, D.total]];
+  tramos.forEach(([m0, m1], i) => {
+    const x0 = xOf(m0, w, pad) + (i ? 2 : 0), x1 = xOf(m1, w, pad) - (i < tramos.length - 1 ? 2 : 0);
+    const q = pts.filter(e => e.m > m0 && e.m <= m1); if (!q.length) return;
+    [[C1, pad.t], [C2, y0]].forEach(([col, y]) => {
+      c.globalAlpha = .22; c.fillStyle = col; c.fillRect(x0, y, x1 - x0, H); c.globalAlpha = 1;
+      c.save(); c.beginPath(); c.rect(x0, y, x1 - x0, H); c.clip();
+      c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0, y0 - q[0].v * k);
+      q.forEach(e => c.lineTo(xOf(e.m, w, pad), y0 - e.v * k));
+      c.lineTo(x1, y0 - q[q.length - 1].v * k); c.lineTo(x1, y0); c.closePath(); c.fillStyle = col; c.fill(); c.restore();
+    });
+  });
+  [[C1, pad.t + H / 2], [C2, y0 + H / 2]].forEach(([col, y]) => { c.beginPath(); c.arc(12, y, 8, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 1.5; c.strokeStyle = css('--mute'); c.stroke(); });
+  if (S.r0 > 0 || S.r1 < D.total - .02) shade(c, w, h, pad);
+  if (S.t) { const xt = xOf(S.t / 60, w, pad); c.strokeStyle = css('--ink'); c.lineWidth = 1.5; c.beginPath(); c.moveTo(xt, pad.t); c.lineTo(xt, h - pad.b); c.stroke(); }
+  let ult = -99;
+  (D.goals || []).forEach(g => { const x = Math.max(xOf(g.min, w, pad), ult + 16); ult = x; balon(c, x, h - pad.b + 11, g.team === 'home' ? C1 : C2); });
+  c.fillStyle = css('--mute'); c.font = '11px system-ui'; c.textAlign = 'center';
+  const h1 = D.half1 || D.total;
+  for (let m = 0; m <= h1 - (D.half1 ? 8 : 0); m += 15) c.fillText(m + "'", xOf(m, w, pad), h - 3);
+  if (D.half1) {
+    for (let m = 60; h1 + m - 45 <= D.total; m += 15) c.fillText(m + "'", xOf(h1 + m - 45, w, pad), h - 3);
+    const x = xOf(h1, w, pad);
+    c.fillStyle = css('--ink'); c.fillRect(x - 2, pad.t, 4, h - pad.b - pad.t);
+    c.font = 'bold 11px system-ui'; const tw = c.measureText('DESCANSO').width + 14;
+    c.fillRect(x - tw / 2, h - 16, tw, 16); c.fillStyle = css('--card'); c.fillText('DESCANSO', x, h - 4);
+  }
+  cv._pad = pad; cv._w = w;
+}
+function drawShape() {
+  const cv = $('#cshape'), [c, w, h] = setup(cv, 170), pad = {l: 34, r: 8, t: 8, b: 20}, k = S.shape;
+  const a = D.series['home_' + k], b = D.series['away_' + k];
+  const vals = a.concat(b).filter(v => v != null); const lo = Math.floor(Math.min(...vals) / 5) * 5, hi = Math.ceil(Math.max(...vals) / 5) * 5;
+  const ticks = []; for (let v = lo; v <= hi; v += (hi - lo) > 40 ? 10 : 5) ticks.push(v);
+  frame(c, w, h, pad, lo, hi, ticks, v => v);
+  [[a, C1], [b, C2]].forEach(([arr, col]) => {
+    c.strokeStyle = col; c.lineWidth = 1.8; c.beginPath(); let st = false;
+    // media móvil de 1 min (4 bins) para que sea legible
+    for (let i = 0; i < arr.length; i++) { const v = mean(arr, Math.max(0, i - 2), Math.min(arr.length, i + 3)); if (v == null) { st = false; continue; }
+      const x = xOf(i * D.binS / 60, w, pad), y = pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b); st ? c.lineTo(x, y) : c.moveTo(x, y); st = true; }
+    c.stroke();
+  });
+  const medias = [[a, C1, D.home], [b, C2, D.away]].map(([arr, col, nombre]) => {
+    const v = mean(arr, binOf(S.r0), binOf(S.r1)); if (v == null) return '';
+    const y = pad.t + (1 - (v - lo) / (hi - lo)) * (h - pad.t - pad.b);
+    c.setLineDash([9, 6]); c.lineWidth = 4; c.strokeStyle = css('--card'); c.beginPath(); c.moveTo(pad.l, y); c.lineTo(w - pad.r, y); c.stroke();
+    c.lineWidth = 2.2; c.strokeStyle = col; c.beginPath(); c.moveTo(pad.l, y); c.lineTo(w - pad.r, y); c.stroke(); c.setLineDash([]);
+    return `<span><i class="raya" style="border-color:${col}"></i>media ${nombre}: <b>${fmt(v)} m</b></span>`;
+  });
+  $('#shapemed').innerHTML = medias.join('');
+  shade(c, w, h, pad);
+}
+$('#shape').onchange = e => { S.shape = e.target.value; drawShape(); };
+let drag = null;
+const cvd = $('#cdom');
+const mAt = e => { const r = cvd.getBoundingClientRect(), p = cvd._pad; return Math.max(0, Math.min(D.total, (e.clientX - r.left - p.l) / (r.width - p.l - p.r) * D.total)); };
+cvd.addEventListener('pointerdown', e => { drag = mAt(e); cvd.setPointerCapture(e.pointerId); });
+cvd.addEventListener('pointermove', e => { if (drag != null && Math.abs(mAt(e) - drag) >= 0.15) { const m = mAt(e); setRange(Math.min(drag, m), Math.max(drag, m) + .01); } });
+cvd.addEventListener('pointerup', e => { if (drag != null && Math.abs(mAt(e) - drag) < 0.15) { setT(mAt(e) * 60); } drag = null; });
+cvd.addEventListener('dblclick', () => setRange(0, D.total, 'total'));
+
+/* ---------- mapas de calor ---------- */
+function pitch(c, w, h) {
+  c.fillStyle = css('--pitch'); c.fillRect(0, 0, w, h);
+  const sx = w / D.L, sy = h / D.W; c.strokeStyle = css('--pitchln'); c.lineWidth = 1.2;
+  const R = (x, y, a, b) => c.strokeRect(x * sx, y * sy, a * sx, b * sy);
+  R(0, 0, D.L, D.W); c.beginPath(); c.moveTo(D.L / 2 * sx, 0); c.lineTo(D.L / 2 * sx, h); c.stroke();
+  c.beginPath(); c.ellipse(D.L / 2 * sx, D.W / 2 * sy, 9.15 * sx, 9.15 * sy, 0, 0, 7); c.stroke();
+  const pa = 16.5, pw = 40.3; R(0, (D.W - pw) / 2, pa, pw); R(D.L - pa, (D.W - pw) / 2, pa, pw);
+  R(0, (D.W - 18.3) / 2, 5.5, 18.3); R(D.L - 5.5, (D.W - 18.3) / 2, 5.5, 18.3);
+}
+function heat(id, key, col) {
+  const cv = $(id), w = cv.clientWidth, h = Math.round(w * D.W / D.L), r = devicePixelRatio || 1;
+  cv.width = w * r; cv.height = h * r; const c = cv.getContext('2d'); c.scale(r, r); pitch(c, w, h);
+  const m0 = Math.floor(S.r0), m1 = Math.min(Math.ceil(S.r1), D.nmin), N = D.GX * D.GY, acc = new Float64Array(N);
+  for (let m = m0; m < m1; m++) { const a = D.heat[key][m], primera = !D.half1 || m + .5 < D.half1, girar = !(primera ? D.home_high_x_1T : !D.home_high_x_1T);
+    for (let i = 0; i < N; i++) acc[i] += a[girar ? N - 1 - i : i]; }
+  const tot = acc.reduce((a, b) => a + b, 0) || 1, mx = Math.max(...acc) || 1, cw = w / D.GX, ch = h / D.GY;
+  const rgb = col.length === 7 ? [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)) : [255, 255, 255];
+  for (let gy = 0; gy < D.GY; gy++) for (let gx = 0; gx < D.GX; gx++) { const v = acc[gy * D.GX + gx] / mx; if (v < .02) continue;
+    c.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.min(.9, .12 + .8 * Math.pow(v, .7))})`; c.fillRect(gx * cw, gy * ch, cw + .5, ch + .5); }
+  // dirección de ataque: el local siempre hacia la derecha
+  if (key !== 'ball') { c.fillStyle = 'rgba(255,255,255,.9)'; c.font = '12px system-ui'; c.textAlign = 'center'; c.fillText(key === 'home' ? 'ataca →' : '← ataca', w / 2, 14); }
+  return tot;
+}
+function heats() {
+  heat('#hh', 'home', C1); heat('#ha', 'away', C2); heat('#hb', 'ball', '#ffffff');
+  $('#hhc').textContent = D.home; $('#hac').textContent = D.away;
+  $('#hnote').textContent = `minutos ${fmt(S.r0, 0)}–${fmt(S.r1, 0)}`;
+  $('#dirnote').textContent = `En los tres campos ${D.home} ataca hacia la derecha y ${D.away} hacia la izquierda: lo jugado en la otra dirección está girado.`;
+}
+
+/* ---------- jugadores ---------- */
+function players() {
+  const m0 = Math.floor(S.r0), m1 = Math.min(Math.ceil(S.r1), D.nmin);
+  const rows = D.players.filter(p => p.team === S.team).map(p => {
+    let d = 0, t = 0; for (let m = m0; m < m1; m++) { d += p.dist[m]; t += p.sec[m]; }
+    return {id: p.id, gk: p.gk, min: t / 60, dist: d, rate: t > 0 ? d / (t / 60) : 0};
+  }).filter(r => r.min > .2);
+  rows.sort((a, b) => S.sortd * (S.sortk === 'id' ? a.id - b.id : a[S.sortk] - b[S.sortk]));
+  $('#ptab tbody').innerHTML = rows.map(r => `<tr data-id="${r.id}" style="cursor:pointer"><td><i class="sw" style="background:${S.team === 'home' ? C1 : C2}"></i>#${r.id}${r.gk ? ' (POR)' : ''}</td><td>${fmt(r.min, 1)}</td><td>${fmt(r.dist, 0)}</td><td>${fmt(r.rate, 0)}</td></tr>`).join('');
+}
+$('#ptab tbody').onclick = e => { const tr = e.target.closest('tr'); if (!tr) return; const id = +tr.dataset.id; S.hl = S.hl === id ? null : id; drawRep(); $('#crep').scrollIntoView({behavior: 'smooth', block: 'center'}); };
+document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { S.team = b.dataset.t; document.querySelectorAll('[data-t]').forEach(x => x.classList.toggle('on', x === b)); players(); });
+document.querySelectorAll('#ptab th').forEach(th => th.onclick = () => { const k = th.dataset.k; S.sortd = S.sortk === k ? -S.sortd : -1; S.sortk = k; players(); });
+
+/* ---------- formación por zona del balón ---------- */
+const ZONAS = [['balon_propio', 'Balón en su tercio'], ['balon_medio', 'Balón en el centro'], ['balon_rival', 'Balón en el tercio rival']];
+function drawZona(cv, z, col) {
+  const w = cv.clientWidth, h = Math.round(w * D.W / D.L), r = devicePixelRatio || 1;
+  cv.width = w * r; cv.height = h * r; const c = cv.getContext('2d'); c.scale(r, r); pitch(c, w, h);
+  const sx = w / D.L, sy = h / D.W, k = Math.max(.75, Math.min(1.3, w / 360));
+  c.textAlign = 'center';
+  c.fillStyle = 'rgba(255,255,255,.55)'; c.font = `bold ${11 * k}px system-ui`; c.fillText('ATACA  ➜', w / 2, h - 7);
+  if (!z) { c.fillStyle = '#fff'; c.fillText('sin datos suficientes', w / 2, h / 2); return; }
+  const P = z.puestos, x = z.linea_defensiva * sx;
+  c.strokeStyle = col; c.globalAlpha = .65; c.lineWidth = 2;
+  for (const ln of z.lineas) { const q = ln.map(i => P[i]).sort((a, b) => a[1] - b[1]); c.beginPath(); q.forEach((p, i) => i ? c.lineTo(p[0] * sx, p[1] * sy) : c.moveTo(p[0] * sx, p[1] * sy)); c.stroke(); }
+  c.globalAlpha = 1;
+  c.strokeStyle = '#ffd54a'; c.setLineDash([6, 4]); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); c.setLineDash([]);
+  const t = fmt(z.linea_defensiva, 0) + ' m'; c.font = `bold ${11 * k}px system-ui`; const tw = c.measureText(t).width + 10;
+  c.fillStyle = '#ffd54a'; c.fillRect(x - tw / 2, 4, tw, 16 * k); c.fillStyle = '#14171c'; c.fillText(t, x, 4 + 12 * k);
+  c.lineWidth = 1.8; c.fillStyle = col; c.strokeStyle = '#fff';
+  for (const p of P) { c.beginPath(); c.arc(p[0] * sx, p[1] * sy, 7 * k, 0, 7); c.fill(); c.stroke(); }
+  if (z.portero) { const [gx, gy] = z.portero; c.strokeStyle = '#ffd54a'; c.fillRect(gx * sx - 7 * k, gy * sy - 7 * k, 14 * k, 14 * k); c.strokeRect(gx * sx - 7 * k, gy * sy - 7 * k, 14 * k, 14 * k); }
+}
+function forma() {
+  const F = D.forma; if (!F) { $('#formasec').style.display = 'none'; return; }
+  const per = ['total', '1T', '2T'].includes(S.period) ? S.period : 'total';
+  $('#formanote').textContent = {total: 'partido completo', '1T': '1.ª parte', '2T': '2.ª parte'}[per] + (S.period === 'custom' ? ' (no se recalcula por tramos sueltos)' : '');
+  if (!$('#forma').children.length) $('#forma').innerHTML = ['home', 'away'].map(s => `<h3><i class="sw" style="background:${s === 'home' ? C1 : C2}"></i>${s === 'home' ? D.home : D.away}</h3><div class="zonas">`
+    + ZONAS.map(([k, n]) => `<figure><canvas data-s="${s}" data-z="${k}"></canvas><figcaption></figcaption></figure>`).join('') + '</div>').join('');
+  document.querySelectorAll('#forma canvas').forEach(cv => {
+    const s = cv.dataset.s, z = F[s][cv.dataset.z][per], n = ZONAS.find(a => a[0] === cv.dataset.z)[1];
+    drawZona(cv, z, s === 'home' ? C1 : C2);
+    cv.nextElementSibling.innerHTML = `<b>${n}${z ? ' · ' + z.dibujo : ''}</b>` + (z ? `Últimos 2 a ${fmt(z.linea_defensiva, 0)} m · 3 de arriba a ${fmt(z.linea_ofensiva, 0)} m<br>Largo ${fmt(z.largo, 0)} m · ancho ${fmt(z.ancho, 0)} m · ${fmt(z.minutos, 0)} min de datos` : 'Sin datos suficientes');
+  });
+}
+
+/* ---------- marcador, lectura y más datos ---------- */
+function extras() {
+  const X = D.extra, G = X.goles;
+  if (G.length) {
+    const [a, b] = X.marcador.split('-');
+    $('#title').textContent = `${D.home} ${a} – ${b} ${D.away}`;
+    $('#goals').innerHTML = G.map(g => `<span style="margin-right:14px"><i class="sw" style="background:${g.equipo === 'home' ? C1 : C2}"></i>${g.marcador} · min ${g.instante_exacto ? '' : '≈'}${g.minuto}${g.nota ? ' (' + g.nota + ')' : ''}</span>`).join('');
+  }
+  if (D.lectura) $('#ia').innerHTML = D.lectura; else $('#iasec').style.display = 'none';
+  const head = (...h) => '<tr>' + h.map(x => `<th>${x}</th>`).join('') + '</tr>';
+  const row = (...c) => '<tr>' + c.map(x => `<td>${x}</td>`).join('') + '</tr>';
+  const name = s => `<i class="sw" style="background:${s === 'home' ? C1 : C2}"></i>${s === 'home' ? D.home : D.away}`;
+  const periods = ['1T', '2T', 'total'].filter(p => X.fisico[p]);
+  $('#tfis').innerHTML = head('Equipo · parte', 'km/jugador', 'Alta intensidad (m)', 'Sprint (m)', 'Sprints equipo', 'Vel. máx. (km/h)')
+    + ['home', 'away'].map(s => periods.map(p => { const f = X.fisico[p][s]; return row(`${name(s)} · ${p === 'total' ? 'partido' : p}`, fmt(f.km_jug, 2), fmt(f.alta_int_m_jug, 0), fmt(f.sprint_m_jug, 0), f.sprints_equipo, fmt(f.vmax_kmh)); }).join('')).join('');
+  $('#tlle').innerHTML = head('Equipo · parte', 'Llegadas último tercio', 'Llegadas al área', 'Profundidad (m)', 'Anchura (m)', 'Centro del equipo (m desde su portería)')
+    + ['home', 'away'].map(s => Object.keys(X.llegadas[s]).map(p => { const l = X.llegadas[s][p], b = X.bloque[s][p]; return row(`${name(s)} · ${p}`, l.ultimo_tercio, l.area, fmt(b.profundidad_m), fmt(b.anchura_m), fmt(b.centro_m_desde_su_porteria)); }).join('')).join('');
+  $('#ttra').innerHTML = head('Tramo', 'Territorio local (%)', `Llegadas al área ${D.home}`, `Llegadas al área ${D.away}`, `m/min ${D.home}`, `m/min ${D.away}`, 'Sprints (local · visitante)')
+    + X.tramos.map(t => row(`${t.parte} ${t.tramo}`, fmt(t.territorio_local), t.home.llegadas_area, t.away.llegadas_area, t.home.metros_min_jug, t.away.metros_min_jug, `${t.home.sprints} · ${t.away.sprints}`)).join('');
+}
+
+/* ---------- marcador y lectura por bloques ---------- */
+function marcador() {
+  const G = D.extra.goles || [], res = (D.extra.marcador || '').split('-');
+  if (res.length !== 2) return;
+  const lado = (t, nombre, col) => `<div class="eq"><i style="background:${col}"></i><b>${nombre}</b><small>${G.filter(g => g.equipo === t).map(g => `⚽ ${g.instante_exacto ? '' : '≈'}${g.minuto}'`).join(' &nbsp; ')}</small></div>`;
+  const div = document.createElement('div'); div.id = 'marcador';
+  div.innerHTML = lado('home', D.home, C1) + `<div class="res">${res[0]}<em>–</em>${res[1]}</div>` + lado('away', D.away, C2);
+  document.querySelector('header').prepend(div);
+  $('#title').style.display = 'none'; $('#goals').style.display = 'none';
+}
+function lectura() {
+  const ia = $('#ia'), h = ia.querySelector('h2,h3,h4'); if (!h) return;
+  const bloques = [];
+  [...ia.children].forEach(el => { if (el.tagName === h.tagName) bloques.push({t: el.textContent.trim(), c: []}); else if (bloques.length) bloques[bloques.length - 1].c.push(el); });
+  ia.innerHTML = '';
+  let equipos = null;
+  bloques.forEach((b, i) => {
+    const col = b.t === D.home ? C1 : b.t === D.away ? C2 : null;
+    const caja = document.createElement(i === 0 || col ? 'div' : 'details');
+    const tit = document.createElement(caja.tagName === 'DETAILS' ? 'summary' : 'h3'); tit.textContent = b.t; caja.appendChild(tit);
+    b.c.forEach(el => caja.appendChild(el));
+    if (i === 0) caja.className = 'clave';
+    if (col) { if (!equipos) { equipos = document.createElement('div'); equipos.className = 'equipos'; ia.appendChild(equipos); }
+      caja.className = 'equipo'; caja.style.borderTopColor = col; equipos.appendChild(caja); }
+    else ia.appendChild(caja);
+  });
+}
+
+/* ---------- clips y figuras ---------- */
+function clips() {
+  if (!D.clips.length) { $('#clipsec').style.display = 'none'; return; }
+  const v = $('#vid'); v.preload = 'auto'; v.src = D.clips[0].file + '#t=0.5';
+  $('#cl').innerHTML = D.clips.map((c, i) => `<button data-i="${i}">▶ ${c.name.replace(/_/g, ' ')} · min ${fmt(c.min, 0)} · ${fmt(c.dur, 0)} s</button>`).join('')
+    + '<p class="note">Aro = jugador (color de su equipo) · rombo = portero · línea = los 2 últimos del equipo que defiende ese lado · abajo a la derecha, minimapa y dominancia.</p>';
+  $('#cl button').classList.add('on');
+  $('#cl').onclick = e => { const b = e.target.closest('button'); if (!b) return; document.querySelectorAll('#cl button').forEach(x => x.classList.toggle('on', x === b)); const c = D.clips[+b.dataset.i]; v.src = c.file; v.play(); setRange(Math.max(0, c.min - 2), c.min + 2); setT(c.min * 60); };
+}
+function figs() {
+  const orden = [
+    ['Mapas de calor', 'Mapas de calor', `Dónde estuvieron los jugadores de campo de cada equipo: cuanto más oscuro, más tiempo en esa zona. ${D.home} ataca hacia la derecha y ${D.away} hacia la izquierda.`],
+    ['Bloque posicional', 'Reparto por zonas del campo', `El campo dividido en 15 casillas. Cada número es la parte del tiempo que los jugadores de campo del equipo pasaron en esa casilla; las de cada equipo suman 100 %.`],
+    ['Presión', 'Jugadores en campo rival', 'Cada barra es la media de jugadores que el equipo tenía en campo contrario durante 5 minutos. Una barra alta indica un equipo adelantado.'],
+    ['Dominancia', 'Dominancia', `Un punto por minuto. Hacia arriba domina ${D.home} y hacia abajo ${D.away}. Mide quién está más arriba en el campo, no quién tiene el balón ni las ocasiones.`],
+    ['Físico', 'Datos físicos', 'Arriba: distancia y distancia al sprint por jugador, y velocidad punta. Abajo: metros recorridos por el equipo en cada tercio del campo. Son estimaciones de la cámara, no de GPS: sirven para comparar.']];
+  const upd = () => { const p = $('#figp').value;
+    $('#figs').innerHTML = orden.filter(([k]) => D.figs[k] && D.figs[k][p]).map(([k, titulo, texto]) =>
+      `<figure class="figura"><h3>${titulo}</h3><p>${texto}</p><img class="fig" loading="lazy" alt="${titulo}" src="${D.figs[k][p]}"></figure>`).join(''); };
+  $('#figp').onchange = upd; upd();
+}
+
+/* ---------- repetición táctica ---------- */
+const B64 = b => { const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Int32Array(u.buffer); };
+const SN = D.snaps, OFF = B64(SN.offs), ROW = B64(SN.rows), BAL = B64(SN.ball);
+const tsl = $('#tsl'); tsl.max = SN.n - 1;
+S.t = 0; S.hl = null; let timer = null;
+const CCOL = [C1, C2, C1, C2, D.colors.referee || '#ffd60a'];
+function drawRep() {
+  const cv = $('#crep'), w = cv.clientWidth, h = Math.round(w * D.W / D.L), r = devicePixelRatio || 1;
+  cv.width = w * r; cv.height = h * r; cv.style.height = h + 'px'; const c = cv.getContext('2d'); c.scale(r, r); pitch(c, w, h);
+  const sx = w / D.L / 10, sy = h / D.W / 10, t = S.t, a = OFF[t], b = OFF[t + 1];
+  const mins = t / 60, first = !D.half1 || mins < D.half1, hi = D.home_high_x_1T;
+  const homeHigh = first ? hi : !hi;
+  const lines = {0: [], 1: []};
+  for (let i = a; i < b; i++) { const cl = ROW[i * 4 + 1], x = ROW[i * 4 + 2] / 10; if (cl <= 1) lines[cl].push(x); }
+  if ($('#lines').checked) for (const team of [0, 1]) {
+    const xs = lines[team].sort((p, q) => p - q); const K = 2; if (xs.length < K) continue;
+    const high = team === 0 ? homeHigh : !homeHigh, x = (high ? xs.slice(0, K) : xs.slice(-K)).reduce((p, q) => p + q, 0) / K;
+    c.strokeStyle = CCOL[team]; c.lineWidth = 2; c.setLineDash([6, 5]); c.beginPath(); c.moveTo(x * sx * 10, 0); c.lineTo(x * sx * 10, h); c.stroke(); c.setLineDash([]);
+  }
+  for (let i = a; i < b; i++) {
+    const gid = ROW[i * 4], cl = ROW[i * 4 + 1], px = ROW[i * 4 + 2] * sx, py = ROW[i * 4 + 3] * sy, on = S.hl === gid;
+    c.fillStyle = CCOL[cl]; c.strokeStyle = on ? '#ffd60a' : '#fff'; c.lineWidth = on ? 3 : 1.2;
+    c.beginPath();
+    if (cl === 2 || cl === 3) { c.moveTo(px, py - 8); c.lineTo(px + 8, py); c.lineTo(px, py + 8); c.lineTo(px - 8, py); c.closePath(); }
+    else if (cl === 4) c.rect(px - 5, py - 5, 10, 10); else c.arc(px, py, on ? 8 : 6, 0, 7);
+    c.fill(); c.stroke();
+    if ($('#ids').checked && (w > 500 || on)) { c.fillStyle = '#fff'; c.font = '10px system-ui'; c.textAlign = 'center'; c.fillText(cl === 2 || cl === 3 ? 'P' : gid, px, py - 10); }
+  }
+  c.font = 'bold 13px system-ui';
+  [[homeHigh ? `${D.home}  ➜` : `⬅  ${D.home}`, C1, homeHigh], [homeHigh ? `⬅  ${D.away}` : `${D.away}  ➜`, C2, !homeHigh]].forEach(([txt, col, izq]) => {
+    const tw = c.measureText(txt).width + 18, bx = izq ? 8 : w - tw - 8;
+    c.fillStyle = col; c.fillRect(bx, 8, tw, 22); c.lineWidth = 1.5; c.strokeStyle = '#fff'; c.strokeRect(bx, 8, tw, 22);
+    c.textAlign = 'center'; c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,.6)'; c.strokeText(txt, bx + tw / 2, 24); c.fillStyle = '#fff'; c.fillText(txt, bx + tw / 2, 24); });
+  if (BAL[t * 2] >= 0) { const bx = BAL[t * 2] * sx, by = BAL[t * 2 + 1] * sy; c.strokeStyle = '#000'; c.lineWidth = 4; c.beginPath(); c.arc(bx, by, 6, 0, 7); c.stroke(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.arc(bx, by, 6, 0, 7); c.stroke(); }
+  const mm = Math.floor(t / 60), ss = t % 60;
+  $('#tclock').textContent = `min ${mm}:${String(ss).padStart(2, '0')} · ${first ? '1.ª parte' : '2.ª parte'} · ${b - a} detecciones`;
+  tsl.value = t;
+}
+function setT(t, redraw = true) { S.t = Math.max(0, Math.min(SN.n - 1, Math.round(t))); drawRep(); drawDom(); }
+tsl.oninput = () => setT(+tsl.value);
+$('#play').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; $('#play').textContent = '▶'; return; }
+  $('#play').textContent = '⏸';
+  timer = setInterval(() => { const sp = +$('#spd').value, lim = S.r1 * 60; if (S.t >= Math.min(SN.n - 1, lim)) setT(S.r0 * 60); else setT(S.t + sp / 4); }, 250);
+};
+$('#lines').onchange = $('#ids').onchange = drawRep;
+$('#csv').onclick = () => {
+  const m0 = Math.floor(S.r0), m1 = Math.min(Math.ceil(S.r1), D.nmin);
+  const L = ['equipo;id;portero;minutos;distancia_m;m_por_min'];
+  D.players.forEach(p => { let d = 0, t = 0; for (let m = m0; m < m1; m++) { d += p.dist[m]; t += p.sec[m]; }
+    L.push([p.team === 'home' ? D.home : D.away, p.id, p.gk ? 1 : 0, (t / 60).toFixed(1).replace('.', ','), d.toFixed(0), t > 0 ? (d / (t / 60)).toFixed(0) : 0].join(';')); });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + L.join('\n')], {type: 'text/csv'}));
+  a.download = `jugadores_min${m0}-${m1}.csv`; a.click();
+};
+
+function update() { kpis(); forma(); drawDom(); drawShape(); heats(); players(); drawRep(); }
+$('#foot').textContent = `Generado automáticamente por match_report.py a partir de los registros del partido · ${D.title}`;
+if (D.video && D.video.length) {
+  const v = $('#full'), bs = $('#fullbtn');
+  v.onerror = () => { v.style.display = 'none'; bs.style.display = 'none'; $('#fullnote').textContent = 'La grabación completa no va en esta copia del informe.'; };
+  bs.innerHTML = D.video.map((x, i) => `<button data-i="${i}">${x[0]}</button>`).join('');
+  const ver = i => { v.src = D.video[i][1]; v.preload = 'metadata'; [...bs.children].forEach((b, k) => b.classList.toggle('on', k === i)); };
+  bs.onclick = e => { const b = e.target.closest('button'); if (b) { ver(+b.dataset.i); v.play(); } };
+  ver(0);
+} else $('#fullsec').style.display = 'none';
+$('#rank').textContent = D.def_rank; extras(); marcador(); lectura(); clips(); figs(); setRange(0, D.total, 'total');
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(update, 120); });
+</script>
+<script>
+(() => {
+  const menu = document.getElementById('menu'), items = [];
+  let grupo = '';
+  document.querySelectorAll('section[data-menu]').forEach(sec => {
+    if (sec.style.display === 'none') return;
+    if (sec.dataset.grupo !== grupo) { grupo = sec.dataset.grupo; const b = document.createElement('b'); b.textContent = grupo; menu.appendChild(b); }
+    const a = document.createElement('a'); a.href = '#'; a.textContent = sec.dataset.menu;
+    a.onclick = e => { e.preventDefault(); sec.scrollIntoView({behavior: 'smooth'}); };
+    menu.appendChild(a); items.push([sec, a]);
+  });
+  const marcar = () => {
+    let act = items[0];
+    for (const it of items) if (it[0].getBoundingClientRect().top < 160) act = it;
+    if (innerHeight + scrollY >= document.body.scrollHeight - 4) act = items[items.length - 1];
+    items.forEach(it => it[1].classList.toggle('on', it === act));
+  };
+  addEventListener('scroll', marcar, {passive: true}); marcar();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+# Banyoles vs Can Gibert (24-01-2026) — partido COMPLETO (1T validado en la memoria + 2T nuevo).
+name: banyoles_cangibert
+home_team: Banyoles
+away_team: Can Gibert
+date: 2026-01-24
+competition: Primera Catalana (J16)
+
+video_pan: data/videos/veo_panoramico_banyoles.mp4
+video_std: data/videos/veo_standard_banyoles.mp4
+
+homography_a: data/example_banyoles/H_camA.npy
+homography_b: data/example_banyoles/H_camB.npy
+prototypes_day: data/example_banyoles/prototypes_day.pkl
+prototypes_night: data/example_banyoles/prototypes_night.pkl
+field: {length: 98.0, width: 61.0}
+
+halves:
+  t1: [8.62, 52.275]
+  t2: [71.83, 118.376]
+home_attacks_high_x: false    # Banyoles defiende x alto (portero local en x≈84 en el 1T) y ataca hacia x bajo
+colors: {home: '#1d70b8', away: '#e63946'}   # equipaciones reales: Banyoles azul/blanco, Can Gibert rojo/negro
+
+processing:
+  skip_frames: 3
+  conf_thresh: 0.35
+  imgsz: 1280
+  tracker: strongkalman
+  gpu_preprocess: true
+  seek_breaks: true
+  checkpoint_min: 10
+
+clips:
+  style: broadcast
+  seconds: 12
+  n_auto: 2

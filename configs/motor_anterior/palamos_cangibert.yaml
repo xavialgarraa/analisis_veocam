@@ -1,0 +1,19 @@
+# Palamós vs Can Gibert (27-09-2026)
+name: palamos_cangibert
+home_team: Palamós
+away_team: Can Gibert
+date: 2026-09-27
+competition: Primera Catalana
+
+video_pan: data/videos/palamos-cangibert-20260927_pan.mp4
+video_std: data/videos/palamos-cangibert-20260927_std.mp4
+homography_a: data/videos/palamos-cangibert-20260927_pan_top_homography.npy
+homography_b: data/videos/palamos-cangibert-20260927_pan_bottom_homography.npy
+prototypes_day: data/videos/palamos_prototypes_v3.pkl     # PENDIENTE: solo local(amarillo)/visitante(rojo), max_dist 0,9/0,69, sin porteros ni árbitro -> regenerar con generar_prototipos_v3.py
+field: {length: 105.0, width: 68.0}                       # PENDIENTE de confirmar
+
+home_attacks_high_x: true     # el local ataca hacia x alto (portería en x=L) en el 1T. Se verifica con los porteros
+colors: auto
+
+processing: {skip_frames: 3, conf_thresh: 0.35, imgsz: 1280, tracker: strongkalman, gpu_preprocess: true, seek_breaks: true}
+clips: {style: broadcast, seconds: 20, n_auto: 4}

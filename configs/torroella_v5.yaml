@@ -1,0 +1,11 @@
+# Torroella vs Can Gibert — motor v5 (homografía, medidas, tiempos y dirección de ataque automáticos)
+name: torroella_v5
+home_team: Torroella
+away_team: Can Gibert
+competition: Primera Catalana
+video_pan: data/videos/tor-cgi_pan.mp4
+video_std: data/videos/tor-cgi_std.mp4
+kits: {home: rojo, away: azul_marino, referee: amarillo_neon}
+processing: {engine: v5}
+clips: {style: panoramic, seconds: 20, n_auto: 4}
+date: '2026-05-10'

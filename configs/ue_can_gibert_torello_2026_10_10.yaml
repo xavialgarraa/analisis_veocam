@@ -1,0 +1,24 @@
+# Torelló 3-1 UE Can Gibert (Torelló de rojo, Can Gibert de blanco) — creado con app_partido.py
+name: ue_can_gibert_torello_2026_10_10
+processing: {engine: v5}
+clips: {style: panoramic, seconds: 20, n_auto: 4}
+video_pan: data/videos/20261010-ue-can-gibert-vs-torello-v32b1529_panorama.mp4
+video_std: data/videos/20261010-ue-can-gibert-vs-torello-v32b1529_standard.mp4
+home_team: Torelló
+away_team: UE Can Gibert
+date: '2026-10-10'
+competition: 1a Catalana
+kits:
+  away: blanco
+  gk_away: rojo
+  gk_home: blanco
+  home: rojo
+  referee: amarillo
+home_attacks_high_x: true
+halves: {t1: [9.8, 56.85], t2: [70.95, 122.3]}
+# Goles comprobados en el vídeo y con el marcador del campo
+goals:
+- {video_min: 18.00, team: home, exacto: true}
+- {video_min: 26.45, team: away, exacto: true}
+- {video_min: 42.03, team: home, exacto: true}
+- {video_min: 93.34, team: home, exacto: true, nota: falta directa}

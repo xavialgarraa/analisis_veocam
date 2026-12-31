@@ -1,0 +1,11 @@
+# Can Gibert 0-2 Sant Jaume Olot B (17-05-2026) — motor v5, desde cero (homografía, medidas, tiempos y dirección de ataque automáticos)
+name: santjordi_v5
+home_team: Can Gibert
+away_team: Sant Jaume Olot B
+competition: Primera Catalana
+video_pan: data/videos/cangibert-sjolot_pan.mp4
+video_std: data/videos/cangibert-sjolot_std.mp4
+kits: {home: rojo, away: amarillo, referee: negro}
+processing: {engine: v5}
+clips: {style: panoramic, seconds: 20, n_auto: 4}
+date: '2026-05-17'

@@ -383,7 +383,7 @@ def build_panoramic(top_rect: np.ndarray, bot_rect: np.ndarray) -> np.ndarray:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-#  6.  HOMOGRAFÍA MANUAL (calibrador.py)  — método más robusto para el TFG
+#  6.  HOMOGRAFÍA MANUAL (calibrador.py) 
 # ─────────────────────────────────────────────────────────────────────────────
 
 def load_homographies(h_left_path: str  = "data/H_left_undist.npy",
